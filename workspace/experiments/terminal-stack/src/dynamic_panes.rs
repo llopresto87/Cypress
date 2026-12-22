@@ -3513,6 +3513,29 @@ fn overlay_of(widget: &impl WidgetExt, window: &Window, main: &Flex) -> Option<f
     }
 }
 
+/// Closes whichever of Projects, Bookmarks and Settings is open, for an action
+/// that replaces it, and says whether one was.
+fn close_open_panel(
+    launcher: &mut Option<launcher::Launcher>,
+    bookmarks: &mut Option<bookmarks::Bookmarks>,
+    settings: &mut Option<settings::Settings>,
+) -> bool {
+    let mut closed = false;
+    if let Some(panel) = launcher.as_mut().filter(|panel| panel.is_open()) {
+        panel.close();
+        closed = true;
+    }
+    if let Some(panel) = bookmarks.as_mut().filter(|panel| panel.is_open()) {
+        panel.close();
+        closed = true;
+    }
+    if let Some(panel) = settings.as_mut().filter(|panel| panel.is_open()) {
+        panel.close();
+        closed = true;
+    }
+    closed
+}
+
 /// The opener of a panel or a name editor claims the keyboard for the overlay
 /// that has just focused its own field.
 fn claim_focused_overlay(focus: &Focus, window: &Window, main: &Flex) {
@@ -6963,19 +6986,11 @@ pub(crate) fn run(
                     })();
                     match attempt {
                         Ok((id, session)) => {
-                            if let Some(panel) = launcher.as_mut().filter(|panel| panel.is_open()) {
-                                panel.close();
-                            }
-                            if let Some(panel) =
-                                settings_panel.as_mut().filter(|panel| panel.is_open())
-                            {
-                                panel.close();
-                            }
-                            if let Some(panel) =
-                                bookmarks_panel.as_mut().filter(|panel| panel.is_open())
-                            {
-                                panel.close();
-                            }
+                            close_open_panel(
+                                &mut launcher,
+                                &mut bookmarks_panel,
+                                &mut settings_panel,
+                            );
                             layout_changes.mark_topology_changed();
                             number += 1;
                             let mut pane = new_pane(
@@ -7652,6 +7667,11 @@ pub(crate) fn run(
                         workspace_editor.grow_chip(None);
                         continue;
                     };
+                    // Nothing refuses the rename from here: the editor replaces
+                    // an open panel, so leaving it finds a console that takes
+                    // the keyboard (SPEC-0002
+                    // RENAME_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL).
+                    close_open_panel(&mut launcher, &mut bookmarks_panel, &mut settings_panel);
                     let name = workspaces.name(current).unwrap_or_default().to_owned();
                     workspace_editor.begin(current, (rect.x, rect.y, rect.w, rect.h), &name);
                     claim_focused_overlay(&focus, &window, &root);
@@ -7826,25 +7846,12 @@ pub(crate) fn run(
                                     // asked. With no console shown the panel stays
                                     // and nothing opens (SPEC-0002
                                     // SEARCH_OVER_AN_OPEN_PANEL_CLOSES_THE_PANEL).
-                                    let mut replaced = false;
-                                    if layout.visible().root().is_some() {
-                                        if let Some(panel) = launcher.as_mut().filter(|l| l.is_open()) {
-                                            panel.close();
-                                            replaced = true;
-                                        }
-                                        if let Some(panel) =
-                                            bookmarks_panel.as_mut().filter(|b| b.is_open())
-                                        {
-                                            panel.close();
-                                            replaced = true;
-                                        }
-                                        if let Some(panel) =
-                                            settings_panel.as_mut().filter(|s| s.is_open())
-                                        {
-                                            panel.close();
-                                            replaced = true;
-                                        }
-                                    }
+                                    let replaced = layout.visible().root().is_some()
+                                        && close_open_panel(
+                                            &mut launcher,
+                                            &mut bookmarks_panel,
+                                            &mut settings_panel,
+                                        );
                                     inspector.open_section(width, section);
                                     if !by_pointer || replaced {
                                         focus_inspector = Some(stamp);
@@ -9305,15 +9312,7 @@ pub(crate) fn run(
                         continue;
                     };
                     clear_console_input(&focus, &mut panes);
-                    if let Some(panel) = launcher.as_mut().filter(|panel| panel.is_open()) {
-                        panel.close();
-                    }
-                    if let Some(panel) = bookmarks_panel.as_mut().filter(|panel| panel.is_open()) {
-                        panel.close();
-                    }
-                    if let Some(panel) = settings_panel.as_mut().filter(|panel| panel.is_open()) {
-                        panel.close();
-                    }
+                    close_open_panel(&mut launcher, &mut bookmarks_panel, &mut settings_panel);
                     // The Arrange bar works on the tree that was shown.
                     if focus.arranging.replace(false) {
                         arrange.panel.hide();
