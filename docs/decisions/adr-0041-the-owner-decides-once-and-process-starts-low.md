@@ -76,7 +76,10 @@ would keep about 68% of that test code.
 
 7. **Tests stay smaller than the code they test.** Off trust paths and below
    `hard`, the worker who writes the code writes its test, `precheck` measures
-   both, and more test than code needs a reason on the plan row. A finding or a
+   both, and more test than code needs a reason on the plan row. The project as a
+   whole is held at the commit, by the shell guard, because a check an agent has to
+   remember can be skipped. A project already past the line keeps its excess as a
+   limit that only falls, and only the owner's words raise it. A finding or a
    surviving mutant is not a new test. This supersedes two owner defaults: one
    RED wave for a whole spec (2026-10-14) and the two-label band (2026-11-10).
 

@@ -982,8 +982,8 @@ shrink a test suite, duplicate or expensive tests · delete or merge a test,
 which survivor still catches it.
 
 **What it does.** Designs a spec's whole test set once, before any test is
-written, from what already proves it, and shrinks only a suite that no design
-produced. Whether a single test is owed, and its shape, stay with
+written, from what already proves it, and shrinks one that is inherited or has
+outgrown its code. Whether a single test is owed, and its shape, stay with
 `skill.test-first`.
 
 **Designing the set (`suite-design.set`).** The tester designs a spec's whole

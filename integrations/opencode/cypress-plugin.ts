@@ -31,7 +31,8 @@ const PYTHON = "python3";
 
 // Each wait outlasts every wait inside its core: route-hook.py waits up to
 // ROUTER_TIMEOUT for the router; status-hook.py waits for the register and
-// then ANCHOR_TIMEOUT for the code anchor; bound-hook.py runs no process.
+// then ANCHOR_TIMEOUT for the code anchor; bound-hook.py
+// waits up to 7 s for the test count before a commit.
 const ROUTE_TIMEOUT_MS = 20_000;
 const STATUS_TIMEOUT_MS = 25_000;
 const BOUND_TIMEOUT_MS = 10_000;

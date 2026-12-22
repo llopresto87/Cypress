@@ -11,7 +11,7 @@ Projects running CYPRESS had become slow and needy. Small edits went through ful
 - **You are asked only for what is yours**: money, credentials, production, anything irreversible, and real product choices. You are asked once, and other work continues. Agents no longer ask you to approve commits, reviews, decision records or specification statuses.
 - **A permission lasts for the whole piece of work** and covers the steps it needs. Production, shared repositories and deletions still have to be named.
 - **Tests.** Workers run the smallest check that answers their question. One owner runs the full suite once, when the batch is done. Every worker's instructions say so.
-- **Tests stay smaller than the code they test.** One project built entirely with CYPRESS had 2.3 lines of Java test for every line of code, because separate agents wrote long tests before the code existed and nothing measured them. Now the agent that writes the code writes its test, except on sensitive or hard work, and `cycle.py precheck` counts both. More test than code fails the check unless the plan says why. Findings no longer turn into new tests by default.
+- **Tests stay smaller than the code they test.** One project built entirely with CYPRESS had 2.3 lines of Java test for every line of code, because separate agents wrote long tests before the code existed and nothing measured them. Now the agent that writes the code writes its test, except on sensitive or hard work, and `cycle.py precheck` counts both. More test than code fails the check unless the plan says why. On Claude Code, Codex and OpenCode, a commit is refused if it adds tests to a project whose tests have already outgrown its code. An existing project keeps its current excess as a limit that can only fall. Only you can raise it. Findings no longer turn into new tests by default.
 - **Planning.** Routine work needs no separate design record. A decision about one contract no longer reopens every other approved design. A sign-off survives edits that do not affect it. Missing paperwork no longer sends finished work back.
 - **Specifications** describe results, not code details. New scope gets a new specification, and one that passes about 40 contracts is split.
 - One reviewer can check a whole batch.
@@ -26,7 +26,7 @@ Projects running CYPRESS had become slow and needy. Small edits went through ful
 
 ### Before you upgrade
 
-Use the graft prompt. Once, it accepts decision records you had already answered, asks you about the rest in one message, and shows you any text in your project that still demands the old approvals. If your tests have outgrown your code it reports by how much and offers to trim them. It deletes nothing itself.
+Use the graft prompt. Once, it accepts decision records you had already answered, asks you about the rest in one message, and shows you any text in your project that still demands the old approvals. If your tests have outgrown your code, it records today's excess as the limit, tells you how much it is and offers to trim it. It deletes nothing itself.
 
 ### Not tested
 

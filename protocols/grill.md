@@ -327,10 +327,10 @@ and what stays unexposed until the end, and names the increment that completes i
 The reviewer reads that state as planned rather than as a defect, and nothing
 reports the behavior done before the completing increment lands.
 
-No plan schedules a pass to shrink the tests its own design produced: the
+No plan schedules a pass to shrink the tests it is about to write: the
 design already merged the overlaps. A shrink increment is planned only for
-tests no design produced (an inherited suite, or one written before the
-spec's §10 design existed); its `Tests to write (RED):` reads
+tests already there (an inherited suite, one written before the spec's §10
+design existed, or one that has outgrown its code, `suite-design.shrink`); its `Tests to write (RED):` reads
 `none — shrink of <the inherited tests>`, and its gate is the suite staying
 green with no contract losing its last sufficient evidence.
 

@@ -1972,6 +1972,17 @@ the line, and no row is refused for omitting it.
   budget` and exits 1 where one worker wrote both, and says so without failing
   where a tester wrote the test; a `Test budget:` reason on the row clears it
 
+### Contract: CYCLE_DRIVER_HOLDS_THE_PROJECT_TEST_LIMIT
+- **Test file:** `tests/test-cycle.sh`
+- **Given:** a plant, with the repositories directly under it
+- **When:** `test-size` runs
+- **Then:** it counts test and code lines outside the graph, tool folders,
+  vendored and generated files; it exits 1 when work not committed yet adds tests
+  and the excess of tests over code passes the limit by more than 60 lines. The
+  limit is a slack of 300 lines or a twentieth of the code. A plant committed past
+  it records that excess in `.cypress/test-size.json`; the record falls with what
+  is committed and never rises; `--allow N --owner WORDS` adds room beside it
+
 ### Contract: CYCLE_DRIVER_IGNORES_VERDICT_AND_DATE_CELLS
 - **Test file:** `tests/test-cycle.sh`
 - **Given:** a governed row recorded under a plan whose §6 holds a decisions
@@ -3817,6 +3828,7 @@ gives.
 | CYCLE_DRIVER_REFUSES_A_VISUAL_DESIGN_OUTSIDE_THE_DESIGN_LEAVES | X978 a missing leaf (bare and backticked), a `..` path and an absolute path to an existing spec, and a symlink out are refused naming increment and path, writing nothing; a leaf under a symlinked `docs/graph/design/` is recorded (the backticked and symlinked-directory cases seen red first, 2026-12-03); owed because a path out of the design leaves would silently fingerprint an unrelated file; seen red first; killed a mutant without the containment check | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_KEEPS_A_DESIGN_WHEN_ANOTHER_CONTRACT_MOVES | X992 a decision naming only another contract holds nothing; one naming this contract, or none, holds it; owed because every ruling otherwise held every governed increment, 30 architect passes on one plant's spec | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET | X993 one worker's oversized tests fail its own check, a tester's are named for the review, a stated reason clears it; owed because the written rule alone was never applied: 4 of 534 large hand-backs mentioned size | tests/test-cycle.sh | integration (installed plant) | green |
+| CYCLE_DRIVER_HOLDS_THE_PROJECT_TEST_LIMIT | X994 new growth is refused at the commit, an old excess is frozen and only falls, the owner's words raise it; owed because per-row checks are skipped by unplanned work and small additions add up unseen | tests/test-cycle.sh | integration (installed plant) | green |
 | CYCLE_DRIVER_IGNORES_VERDICT_AND_DATE_CELLS | X979 a refutation verdict and a date in a §6 table keep the design, a changed rationale holds it; owed because every verdict landing in a shared table otherwise held every governed increment; seen red against the whole-table digest | tests/test-cycle.sh | integration (installed plant) | green |
 | TOKEN_LEDGER_RECORDS_A_UNIT_IN_ONE_CALL | X951 one call records the spawn a transcript names once, names the one with several transcripts and the one with none, and a second call adds nothing; owed because the per-spawn call was a model turn per spawn | tests/test-brief.sh | fixture | green |
 | BRIEF_RECORDS_DIRECT_EXECUTION_AS_THE_SESSION | X952 `--direct` logs role `session`, `--log` prints it as `produced_by: session`, the Spawns line counts it apart, an empty condition is refused | tests/test-brief.sh | fixture | green |
@@ -4701,3 +4713,4 @@ kept outside the seed.
   prints what each role may run and takes `--owner-order`, which X952 covers.
   X517's snapshot was taken again because every brief gained that line.
 - 2026-12-22 (version 0.37). Added CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET (X993). A routine increment needs no `record-design`: its own `Design:` line is the record (X968).
+- 2026-12-22 (version 0.37). Added CYCLE_DRIVER_HOLDS_THE_PROJECT_TEST_LIMIT (X994), read by the shell guard of SPEC-0018 before a commit.

@@ -1,11 +1,11 @@
 ---
 name: suite-design
-description: Design a spec's whole test set once, before any test, from what already proves it; shrink only a suite no design produced, each deletion naming its survivor.
+description: Design a spec's whole test set once, before any test, from what already proves it; shrink an inherited or an outgrown one, each deletion naming its survivor.
 id: skill.suite-design
 tier: 2
 kind: skill
 origin: seed
-title: "suite-design — design a spec's tests once, whole, before any is written; shrink only what no design produced"
+title: "suite-design — design a spec's tests once, whole, before any is written; shrink what is inherited or has outgrown its code"
 owns:
   - suite-design.set
   - suite-design.shrink
@@ -28,7 +28,7 @@ est_tokens: 1000
 
 Whether a single test is owed, and how it is shaped, is
 `docs/graph/skills/test-first.md`; this skill designs the set those
-decisions produce and shrinks a suite no design produced.
+decisions produce and shrinks one that is inherited or has outgrown its code.
 
 ## Designing the set (`suite-design.set`)
 
@@ -51,7 +51,7 @@ decisions produce and shrinks a suite no design produced.
   case that looks missing or untestable is a question back to the design
   (`delegation.question-file`), never a new test on the spot. A test
   written to be merged or deleted later is a design failure, and no plan
-  schedules a pass to shrink the tests the design produced: the owner
+  schedules a pass to shrink the tests it is about to write: the owner
   decided on 2026-11-02 that tests are planned with intelligence before
   they are written, not deduped after, and on 2026-11-10 that the RED
   writer may drop or merge, never add. Planned whole, the set is written
@@ -72,8 +72,9 @@ decisions produce and shrinks a suite no design produced.
 
 ## Shrinking (`suite-design.shrink`)
 
-- **Shrink on purpose, and only what no design produced.** An inherited
-  suite, or one written before this design existed, is cut by its own
+- **Shrink on purpose, and only what needs it.** An inherited suite, one
+  written before this design existed, or one that has outgrown its code
+  (`cycle.py test-size`), is cut by its own
   increment (`protocol.grill`) after a read-only survey; a routine cycle
   does not re-survey the whole suite. Every deleted test names its
   survivor, the test or stronger guarantee that still fails when it

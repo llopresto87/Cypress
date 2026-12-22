@@ -102,13 +102,14 @@ Three limits hold for every check the procedure keeps:
 
 - **A test is smaller than what it tests (`test-first.budget`).** An
   increment adds no more lines of test than of code, setup and fixtures
-  included. `cycle.py precheck` measures it and fails the author's check past
-  that; a row whose test truly needs more says why in `Test budget:`. Write one
-  case for each way the behavior can really fail and hurt someone, and let one
-  example stand for its class: the twelfth malformed value proves what the
-  first did. Do not pin exact wording, line or column numbers, markup, log text
-  or order unless a caller depends on it. Do not attack a file only the team
-  writes. A test never re-implements the code under test.
+  included. `cycle.py precheck` measures each row, where `Test budget:` may say
+  why one needs more. `cycle.py test-size` holds the whole project: the shell
+  guard refuses a commit that adds tests past it, a project already past it
+  keeps its excess as a limit that only falls, and only the owner's words raise
+  it. Write one case for each way the behavior can really fail and hurt someone;
+  one example stands for its class. Do not pin exact wording, positions, markup,
+  log text or order unless a caller depends on it, nor attack a file only the
+  team writes. A test never re-implements the code under test.
 - **A finding or a surviving mutant is not a new test.** Fix the cause and
   re-run what exposed it. When it must stay guarded, tighten the assertion that
   should have caught it; a new case needs its own victim and fits the budget.
@@ -205,5 +206,4 @@ green, and a lint that demands one is fixed instead.
   and the test design is recorded (§10).
 - `docs/graph/agents/04-tester.md` : the agent that designs the tests.
 - `docs/graph/agents/02-implementer.md` : the agent that writes GREEN.
-- `docs/graph/skills/suite-design.md` : designing a spec's whole test set
-  once, and shrinking a suite no design produced.
+- `docs/graph/skills/suite-design.md` : designing or shrinking a whole set.

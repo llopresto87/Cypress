@@ -112,14 +112,14 @@ again until another such edit.
 | the increment is done | its own tests and the tests that cover the files it changed (`source-index.py`), once | the implementer |
 | the batch is done | the cross-cutting gates its files hit and the full suite, **once** | one owner: the implementer that owns RED→GREEN and has no tester or later batch after it, else the session at the cycle's tip |
 
-Nobody else runs the full suite: a tester, reviewer, security, architect,
-product or librarian spawn cites the recorded run. A full run that fails is
-fixed against the failing tests, then repeated once. An increment that changes
-something every module uses may name the full suite in its `Gate:` field, with
-the reason. Failures are compared by test id; the expected-red list, the `not
-run` ids of a step that aborts, and the rule that nothing leaves the branch
-until a tip carries neither are `delegation.waves`. Until that one run passes,
-a landed increment is "landed, tip pending".
+Nobody else runs the full suite: a tester, reviewer, security, architect, product or
+librarian spawn cites the recorded run. A full run that fails is fixed against the
+failing tests, then repeated once. With no shell guard, run `cycle.py test-size`
+before a commit. An increment that changes something every module uses may name the
+full suite in its `Gate:` field, with the reason. Failures are compared by test id;
+the expected-red list, the `not run` ids of a step that aborts, and the rule that
+nothing leaves the branch until a tip carries neither are `delegation.waves`. Until
+that one run passes, a landed increment is "landed, tip pending".
 
 ## The question file and the ruling pass (`delegation.question-file`)
 

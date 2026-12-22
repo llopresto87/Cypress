@@ -685,6 +685,38 @@ rc=0; o="$(C "$P" precheck 1 --unit u)" || rc=$?
 [[ $x == 0 ]] && ok "X993 CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET: one worker's oversized tests fail its own check, a tester's are named for the review, a stated reason clears it" \
   || bad "X993 CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET" "file $tf rc $rc; $o"
 
+# X994 CYCLE_DRIVER_HOLDS_THE_PROJECT_TEST_LIMIT and X995 SHELL_GUARD_REFUSES_A_COMMIT_THAT_OUTGROWS_ITS_CODE:
+# a project's tests stay within its code; one already past that is frozen where it is,
+# falls as it is cut, and rises only on the owner's words; the commit itself is refused.
+x=0; P="$T/p994"; setup "$P"; mkdir -p "$P/src"; R="$P/.cypress/test-size.json"
+seq 1 1000 > "$P/src/app.py"; seq 1 900 > "$P/tests/test_app.py"; G "$P" add -A; G "$P" commit -qm base
+commit() { printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1" | "$PY" "$P/.claude/bound-hook.py" 2>"$T/guard.err"; }
+size() { C "$P" test-size "$@" >"$T/size.out" 2>&1; }
+size || x=1; grep -q '^test size: 9[0-9]* test lines, 10[0-9]* code lines' "$T/size.out" || x=1
+seq 1 700 > "$P/tests/test_more.py"
+rc=0; size || rc=$?; [[ $rc -eq 1 ]] && grep -q 'this work adds 700 test lines' "$T/size.out" || x=1
+for c in 'git commit -m x' "cd $P && git -C . commit -qam x" 'bash -c \"git commit -m x\"'; do
+  rc=0; commit "$c" || rc=$?; [[ $rc -eq 2 ]] && grep -q 'COMMIT REFUSED: ' "$T/guard.err" || { x=1; echo "X995 not refused: $c"; }
+done
+for c in 'git log --grep commit' 'echo git commit' 'git commit --dry-run' 'git status'; do commit "$c" || { x=1; echo "X995 refused: $c"; }; done
+seq 1 700 > "$P/src/more.py"; commit 'git commit -m x' || x=1                             # code that carries them
+G "$P" add -A; G "$P" commit -qm more; rm "$P/src/more.py"; commit 'git commit -m x' || x=1   # deleting code adds no test
+G "$P" checkout -q -- src
+# a plant already far past the line, as a graft meets it
+rm -f "$R"; seq 1 5000 > "$P/tests/test_old.py"; G "$P" add -A; G "$P" commit -qm old
+size || x=1; first="$(sed -n 's/.*"limit": \([0-9]*\).*/\1/p' "$R")"; [[ "$first" -gt 4000 ]] || x=1
+seq 1 200 > "$P/tests/test_new.py"; rc=0; commit 'git commit -m x' || rc=$?; [[ $rc -eq 2 ]] || x=1
+rm "$P/tests/test_new.py"; seq 1 2000 > "$P/tests/test_old.py"; commit 'git commit -m trim' || x=1
+[[ "$(sed -n 's/.*"limit": \([0-9]*\).*/\1/p' "$R")" == "$first" ]] || x=1                 # not lowered by work not committed
+G "$P" add -A; G "$P" commit -qm trim; size || x=1
+now="$(sed -n 's/.*"limit": \([0-9]*\).*/\1/p' "$R")"; [[ "$now" -eq $((first - 3000)) ]] || x=1
+rc=0; size --allow 400 || rc=$?; [[ $rc -eq 2 ]] || x=1
+size --allow 400 --owner "write the extra import tests" || x=1; grep -q 'write the extra import tests' "$R" || x=1
+seq 1 200 > "$P/tests/test_new.py"; commit 'git commit -m x' || x=1
+mv "$P/docs/graph/cycle.py" "$T/c.py"; commit 'git commit -m x' || x=1; mv "$T/c.py" "$P/docs/graph/cycle.py"
+[[ $x == 0 ]] && ok "X994 X995 CYCLE_DRIVER_HOLDS_THE_PROJECT_TEST_LIMIT, SHELL_GUARD_REFUSES_A_COMMIT_THAT_OUTGROWS_ITS_CODE: new growth is refused at the commit, an old excess is frozen and only falls, the owner's words raise it" \
+  || bad "X994 X995 CYCLE_DRIVER_HOLDS_THE_PROJECT_TEST_LIMIT" "first $first now ${now:-}; $(cat "$T/size.out" "$T/guard.err" "$R" 2>&1 | tail -8)"
+
 # X985 One logged implementer assignment can use one invocation. Change the
 # last row or fail the first and no subsequent gate may run.
 (

@@ -238,6 +238,11 @@ stderr ([pre-Bash check](../../DOCUMENTATION.md#enf-pre-bash-guard)):
 - bounded: `timeout 30 systemctl --user daemon-reload`
 - detached: `setsid nohup ./job.sh > job.log 2>&1 & echo $! > job.pid`
 
+It also refuses a `git commit` that adds tests to a project whose tests have
+outgrown its code, by asking `docs/graph/cycle.py test-size`
+([test size](../../DOCUMENTATION.md#enf-test-size)). A plant without that tool, or
+one git cannot count within 7 seconds, commits as before.
+
 Kill by a recorded pid (`kill -TERM $(cat job.pid)`) passes; `pkill`,
 `killall` and `kill … $(pgrep …)` do not, because no bound repairs signalling
 the wrong process. The script itself can only exit 0 or 2, and every failure
