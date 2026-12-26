@@ -1,4 +1,5 @@
-//! The two optional settings SPEC-0002 adds to `appearance`: the
+//! Preference round trips for SSH targets (SPEC-0003) and the two
+//! optional settings SPEC-0002 adds to `appearance`: the
 //! multiline-paste warning (`confirm_multiline_paste`, PASTE_WARNING_CHOICE_IS_KEPT_ACROSS_A_RESTART)
 //! and the terminal bars' height (`pane_bar_height`, PANE_BAR_HEIGHT_CHOICE_IS_KEPT_ACROSS_A_RESTART).
 //! Each is written only while it differs from the default, every other
@@ -27,6 +28,118 @@ fn seed(directory: &Path, key: &str, value: Value) -> io::Result<()> {
     let mut document = raw(directory)?;
     document["appearance"][key] = value;
     fs::write(directory.join(NAME), serde_json::to_vec(&document)?)
+}
+
+#[test]
+fn ssh_preferences_preserve_remote_identity() -> io::Result<()> {
+    let (_scratch, directory, store) = store("ssh-folders")?;
+    let other = Preferences::open_at(&directory)?;
+    let before = other.load()?;
+    assert!(before.schema_version < 9);
+    let target = json!({
+        "kind": "bookmark", "destination": "dev@build-box",
+        "folder": "/srv/team's $draft/é", "program": "codex"
+    });
+    let mut pane = target.clone();
+    pane["session"] = json!("cw-0123456789abcdef0123456789abcdef");
+    let leaf = json!({"ssh": pane});
+    let layout = json!({
+        "revision": 0, "nodes": [leaf], "selected": 0,
+        "cwds": [[0, directory]], "sessions": [[0, {"harness": "codex", "continue": true}]]
+    });
+
+    // Saving the first remote pane upgrades a local file, even without a list row.
+    let remote = LayoutRevision::decode(&layout).expect("a valid SSH pane must be restorable");
+    store.save_window(None, Some(LayoutEdit {
+        expected_revision: before.layout.revision, saved: remote.saved,
+    }))?;
+    let saved = raw(&directory)?;
+    assert_eq!(saved["version"], 9);
+    assert!(supported_version(&saved, 8).is_err());
+    let restored = other.load()?.layout.saved.restore()?;
+    assert_eq!(restored.consoles.len(), 1);
+    assert!(restored.terminals.is_empty() && restored.cwds.is_empty() && restored.sessions.is_empty());
+    assert!(other.save_window(None, Some(LayoutEdit {
+        expected_revision: before.layout.revision, saved: before.layout.saved,
+    })).is_err(), "a stale window replaced the SSH pane");
+    assert_eq!(raw(&directory)?["layout"]["nodes"], json!([leaf]));
+
+    let write = |document: &Value| fs::write(directory.join(NAME), serde_json::to_vec(document)?);
+    let mut document = saved.clone();
+    let mut row = target.clone();
+    row["program"] = json!("shell"); // A changed row cannot retarget the saved pane.
+    row["name"] = json!("Orchard");
+    row["pinned"] = json!(true);
+    row["last_opened"] = json!(1_700_000_000);
+    let mut invalid = Vec::new();
+    for (field, bad) in [
+        ("destination", "-oProxyCommand=x"), ("destination", "dev@@host"),
+        ("destination", "host:2222"), ("destination", "a\u{2028}b\u{2029}c"),
+        ("folder", "relative"), ("folder", "/a\r\nb"), ("folder", "/a\u{85}b"),
+        ("kind", "Project"), ("program", "Codex"), ("program", "xcodex"),
+        ("program", "codex --help"),
+    ] {
+        let mut bad_row = target.clone();
+        bad_row[field] = json!(bad);
+        invalid.push(bad_row);
+    }
+    let mut missing = target.clone();
+    missing.as_object_mut().unwrap().remove("program");
+    invalid.push(missing);
+    for (field, value) in [("destination", "x".repeat(256)), ("folder", format!("/{}", "é".repeat(512)))] {
+        let mut too_long = target.clone();
+        too_long[field] = json!(value);
+        invalid.push(too_long);
+    }
+    let mut rows = invalid.clone();
+    rows.extend([row.clone(), row.clone()]);
+    document["ssh_folders"] = json!(rows);
+    write(&document)?;
+    other.save_window((1000, 700), None)?;
+    let merged = raw(&directory)?;
+    assert_eq!(merged["ssh_folders"], json!([row]), "keep only the valid, distinct row");
+    assert_eq!(merged["layout"]["nodes"], json!([leaf]));
+
+    // Invalid leaves quarantine the layout. Never reinterpret one as a local pane.
+    for bad in invalid {
+        let mut broken = bad;
+        broken["session"] = pane["session"].clone();
+        document["layout"]["nodes"] = json!([{"ssh": broken}]);
+        write(&document)?;
+        assert!(store.load()?.layout_damaged, "accepted SSH pane {broken}");
+    }
+    for session in ["cw-ABCDEF0123456789abcdef0123456789", "cw-1234", "cw-0123456789abcdef0123456789abcdef0"] {
+        document["layout"]["nodes"] = json!([leaf]);
+        document["layout"]["nodes"][0]["ssh"]["session"] = json!(session);
+        write(&document)?;
+        assert!(store.load()?.layout_damaged, "accepted session {session}");
+    }
+    for nodes in [
+        json!([{"ssh": pane, "terminal": true}]),
+        json!([{"ssh": pane, "project": null}]),
+        json!([{"ssh": target}]),
+        json!([{"split": "vertical", "ratio": 5000}, leaf, leaf]),
+    ] {
+        document["layout"]["nodes"] = nodes.clone();
+        write(&document)?;
+        assert!(store.load()?.layout_damaged, "accepted ambiguous layout {nodes}");
+    }
+    document["layout"] = json!({
+        "revision": 2, "nodes": [leaf], "selected": 0,
+        "workspaces": [{"name": "Second", "nodes": [leaf], "selected": 0}]
+    });
+    write(&document)?;
+    assert!(store.load()?.layout_damaged, "reused a pane session across workspaces");
+    other.save_appearance(AppearanceEdit::Theme(Theme::Light))?;
+    assert_eq!(raw(&directory)?["layout"]["unavailable"], true);
+    assert_eq!(raw(&directory)?["ssh_folders"], json!([row]));
+
+    let mut empty = saved;
+    empty["layout"] = json!({"revision": 3, "nodes": [], "selected": null});
+    write(&empty)?;
+    store.save_window((1100, 700), None)?;
+    assert_eq!(raw(&directory)?["version"], 9, "downgraded after the last SSH pane closed");
+    Ok(())
 }
 
 #[test]
