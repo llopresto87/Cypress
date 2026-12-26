@@ -32,6 +32,8 @@ mod reader_resume;
 mod confirm;
 mod harness_resume;
 mod registration;
+mod ssh;
+mod ssh_dialog;
 pub(super) mod scrollback;
 mod stop_terminal;
 mod terminal_attention;
@@ -153,6 +155,41 @@ fn queue_bookmark_edit(
         .map_err(|error| format!("Could not save the bookmarks: {error}"))
 }
 
+/// Keep the saved list authoritative. A failed write must not leave a
+/// launchable row which disappears on the next restore.
+fn queue_ssh_edit(
+    preferences: &mut registration::Writes,
+    request: &mut u64,
+    outstanding: &mut HashMap<u64, Option<ssh::Target>>,
+    edit: ssh::Edit,
+) -> Result<(), String> {
+    let selected = match &edit {
+        ssh::Edit::Add(row) => Some(row.target.clone()),
+        _ => None,
+    };
+    *request = request.wrapping_add(1);
+    preferences
+        .submit(registration::PreferenceEdit::Ssh(*request, edit))
+        .map_err(|error| format!("Could not save the SSH folder: {error}"))?;
+    outstanding.insert(*request, selected);
+    Ok(())
+}
+
+fn folder_error(
+    launcher: &mut Option<launcher::Launcher>,
+    bookmarks: &mut Option<bookmarks::Bookmarks>,
+    notice: &mut Option<(String, Instant)>,
+    message: String,
+) {
+    if let Some(panel) = launcher.as_mut().filter(|panel| panel.is_open()) {
+        panel.set_banner(launcher::Banner::Error(message));
+    } else if let Some(panel) = bookmarks.as_mut().filter(|panel| panel.is_open()) {
+        panel.set_banner(launcher::Banner::Error(message));
+    } else {
+        *notice = Some((message, Instant::now()));
+    }
+}
+
 /// The folders of the registered projects: the ones Bookmarks never lists.
 /// Runs `work` inside its own Cocoa autorelease pool on macOS (a plain call
 /// elsewhere). FLTK empties its pool only inside `wait()`; the flush and the
@@ -185,8 +222,11 @@ fn registered_folders(registry: &registration::Registry) -> Vec<PathBuf> {
 fn bookmark_rows(
     registry: &registration::Registry,
     records: &[registration::BookmarkRecord],
+    remote: &[ssh::Row],
 ) -> Vec<bookmarks::Row> {
-    bookmarks::build_rows(records, &registered_folders(registry), &bookmarks::folder_exists)
+    let mut rows = bookmarks::build_rows(records, &registered_folders(registry), &bookmarks::folder_exists);
+    bookmarks::append_ssh(&mut rows, remote);
+    rows
 }
 
 /// A plain terminal's folder, asked of its shell now (never on a timer): the
@@ -265,7 +305,28 @@ fn launcher_rows(
     };
     let mut rows = launcher::build_rows(&registered, records, &active);
     for row in &mut rows {
-        row.available &= !missing.contains(&row.key);
+        row.available &= !row.key.local().is_some_and(|key| missing.contains(key));
+    }
+    rows
+}
+
+/// The Projects panel combines local availability and remote snapshots.
+/// Local relocation checks use only the registered rows above.
+fn project_rows(
+    registry: &registration::Registry,
+    records: &[registration::LauncherRecord],
+    panes: &HashMap<ConsoleId, Pane>,
+    missing: &HashSet<PathBuf>,
+    remote: &[ssh::Row],
+) -> Vec<launcher::Row> {
+    let mut rows = launcher_rows(registry, records, panes, missing);
+    launcher::append_ssh(&mut rows, remote);
+    for row in &mut rows {
+        if let ssh_dialog::Folder::Ssh(target) = &row.key {
+            row.active = panes.values().filter(|pane| {
+                pane.remote.as_ref().is_some_and(|r| r.snapshot.target == *target) && pane.is_running()
+            }).count();
+        }
     }
     rows
 }
@@ -444,6 +505,9 @@ enum Action {
     OpenBookmarks,
     /// The Bookmarks panel asked for something.
     Bookmarks(bookmarks::Event),
+    SshFolder(ssh::Kind, ssh_dialog::Event),
+    OpenSsh(ssh::Target, launcher::Placement),
+    RestartSsh(ConsoleId),
     /// "Bookmark this folder" in a plain terminal's menu.
     BookmarkTerminal(ConsoleId),
     /// The gear, the sidebar row or Ctrl+Shift+S asked for the Settings panel.
@@ -1607,6 +1671,40 @@ enum PaneKind {
     /// has no plant, resolves no ADR or SPEC reference, and is never written to
     /// the project history. `Pane::project` is always `None` for it.
     Terminal,
+    /// A remote terminal. The pane owns its snapshot even when its row goes away.
+    Ssh,
+}
+
+/// The snapshot survives row removal. Its origin survives a failed start so
+/// an explicit retry of a restored pane can still request the latest session.
+struct RemotePane {
+    snapshot: ssh::Pane,
+    restored: bool,
+}
+
+impl RemotePane {
+    fn restart(
+        &self,
+        id: ConsoleId,
+        panes: &HashMap<ConsoleId, Pane>,
+        resume_sessions: bool,
+    ) -> io::Result<(Self, bool)> {
+        let target = &self.snapshot.target;
+        let multiplex = matches!(target.program, ssh::Program::Tmux | ssh::Program::Screen);
+        // The global pane map includes stopped panes and hidden workspaces.
+        let resume = resume_sessions && (multiplex || (self.restored && !panes.iter().any(|(other, pane)| {
+            *other != id && pane.remote.as_ref().is_some_and(|remote| {
+                let other = &remote.snapshot.target;
+                other.same_folder(target) && other.program == target.program
+            })
+        })));
+        let snapshot = if multiplex && !resume_sessions {
+            ssh::Pane::new(target.clone())?
+        } else {
+            self.snapshot.clone()
+        };
+        Ok((Self { snapshot, restored: self.restored }, resume))
+    }
 }
 
 /// Shown when a reference is clicked in a plain terminal.
@@ -1620,6 +1718,7 @@ struct Pane {
     pointer: Rc<RefCell<Pointer>>,
     pointer_queue: Rc<PointerQueue>,
     kind: PaneKind,
+    remote: Option<RemotePane>,
     project: Option<ProjectId>,
     project_label: Rc<RefCell<PaneProjectLabel>>,
     saved_project: Option<registration::SavedIdentity>,
@@ -1688,6 +1787,11 @@ impl Pane {
     }
 
     fn start_label(&self, enable_retry: bool) -> Option<&'static str> {
+        if self.kind == PaneKind::Ssh {
+            return self.session.as_ref().is_none_or(|session| {
+                session.borrow().retirement() == TerminalRetirement::Confirmed
+            }).then_some("Start console");
+        }
         if self.kind == PaneKind::Terminal {
             // A plain terminal restarts only from a placeholder or after the
             // user stopped it and the stop is confirmed; an exited shell is
@@ -1723,6 +1827,9 @@ impl Pane {
         }
         match (&self.session, self.project) {
             (Some(session), _) => session.borrow().status_label(),
+            (None, _) if self.kind == PaneKind::Ssh => {
+                "Stopped · Start console to connect over SSH".into()
+            }
             (None, _) if self.kind == PaneKind::Terminal => {
                 "Stopped · Start console to open a terminal".into()
             }
@@ -1784,7 +1891,10 @@ impl Pane {
                     .to_string_lossy()
                     .replace(char::is_control, " ")
             };
-            label.name = if let Some(path) = location {
+            label.name = if let Some(remote) = &self.remote {
+                let target = &remote.snapshot.target;
+                format!("SSH {} · {} · {}", target.destination, target.program.label(), target.folder)
+            } else if let Some(path) = location {
                 folder_name(path)
             } else if self.kind == PaneKind::Terminal {
                 "Terminal".to_owned()
@@ -3008,6 +3118,7 @@ fn new_pane(
         kind,
         project,
         project_label,
+        remote: None,
         saved_project: None,
         saved_path: None,
         checking_project: false,
@@ -3384,6 +3495,7 @@ fn stopped_pane(
         kind: PaneKind::Project,
         project,
         project_label,
+        remote: None,
         saved_project: None,
         saved_path: None,
         checking_project: false,
@@ -3463,6 +3575,9 @@ fn saved_console(pane: Option<&Pane>, registry: &registration::Registry) -> regi
     let Some(pane) = pane else {
         return registration::SavedConsole::Project(None);
     };
+    if let Some(remote) = &pane.remote {
+        return registration::SavedConsole::Ssh(remote.snapshot.clone());
+    }
     if pane.kind == PaneKind::Terminal {
         return registration::SavedConsole::Terminal;
     }
@@ -5143,6 +5258,8 @@ pub(crate) fn run(
     let mut launcher_records: Vec<registration::LauncherRecord> = Vec::new();
     // The Bookmarks list (folders without a plant), as saved.
     let mut bookmark_records: Vec<registration::BookmarkRecord> = Vec::new();
+    let mut ssh_folders = Vec::new();
+    let mut ssh_writes = HashMap::<u64, Option<ssh::Target>>::new();
     // Where the next plain terminal starts (a bookmark's folder) and its title.
     let mut next_terminal_start: Option<TerminalStart> = None;
     // The console that was selected last turn, and the plain terminals whose
@@ -5619,6 +5736,7 @@ pub(crate) fn run(
                         checking,
                         launcher: saved_launcher,
                         bookmarks: saved_bookmarks,
+                        ssh_folders: saved_ssh,
                         shortcuts: saved_shortcuts,
                     } => {
                         launcher_records = saved_launcher;
@@ -5628,6 +5746,7 @@ pub(crate) fn run(
                             eprintln!("Ignored a saved shortcut: {ignored}");
                         }
                         bookmark_records = saved_bookmarks;
+                        ssh_folders = saved_ssh;
                         resume_sessions = appearance.resume_sessions != Some(false);
                         paste_warning = appearance.confirm_multiline_paste;
                         pane_bar_half = appearance.pane_bar_half;
@@ -5848,7 +5967,10 @@ pub(crate) fn run(
                                     send,
                                     stopped_routes,
                                 );
-                                if terminal {
+                                if let Some((_, remote)) = restored.ssh.iter().find(|(key, _)| *key == id) {
+                                    pane.kind = PaneKind::Ssh;
+                                    pane.remote = Some(RemotePane { snapshot: remote.clone(), restored: true });
+                                } else if terminal {
                                     // A plain terminal comes back as a stopped
                                     // placeholder with no project to look for.
                                     pane.kind = PaneKind::Terminal;
@@ -5866,7 +5988,7 @@ pub(crate) fn run(
                                         .map(|(_, dir)| dir.clone());
                                 }
                                 if let Some((_, record)) =
-                                    restored.sessions.iter().find(|(console, _)| *console == id)
+                                    restored.sessions.iter().find(|(console, _)| *console == id && pane.remote.is_none())
                                 {
                                     harness_watch.restore(id, record.clone());
                                 }
@@ -6031,6 +6153,30 @@ pub(crate) fn run(
                             None => eprintln!("{message} (preference write {request})"),
                         }
                     }
+                    PreferenceResult::Ssh(request, result) => {
+                        let Some(selected) = ssh_writes.remove(&request) else { continue };
+                        ssh_folders = match result {
+                            Ok(rows) => rows,
+                            Err(error) => {
+                                folder_error(&mut launcher, &mut bookmarks_panel, &mut console_notice,
+                                    format!("Could not save the SSH folder: {error}"));
+                                continue;
+                            }
+                        };
+                        let selected = selected.as_ref();
+                        if let Some(panel) = launcher.as_mut().filter(|panel| panel.is_open()) {
+                            panel.set_rows(project_rows(&registry, &launcher_records, &panes, &launcher_missing, &ssh_folders));
+                            if let Some(target) = selected.filter(|t| t.kind == ssh::Kind::Project) {
+                                panel.select_ssh(target);
+                            }
+                        }
+                        if let Some(panel) = bookmarks_panel.as_mut().filter(|panel| panel.is_open()) {
+                            panel.set_rows(bookmark_rows(&registry, &bookmark_records, &ssh_folders));
+                            if let Some(target) = selected.filter(|t| t.kind == ssh::Kind::Bookmark) {
+                                panel.select_ssh(target);
+                            }
+                        }
+                    }
                     PreferenceResult::Bookmark(request, Err(error)) => {
                         let message = format!("Could not save the bookmarks: {error}");
                         match bookmarks_panel.as_mut().filter(|panel| panel.is_open()) {
@@ -6050,6 +6196,11 @@ pub(crate) fn run(
             }
         }
         if preferences.is_unavailable() {
+            if !ssh_writes.is_empty() {
+                ssh_writes.clear();
+                folder_error(&mut launcher, &mut bookmarks_panel, &mut console_notice,
+                    "Could not save SSH folders. Workspace preferences are unavailable.".into());
+            }
             if project_forget.take().is_some() {
                 if let Some(form) = &mut registration {
                     form.set_busy(false);
@@ -6176,6 +6327,91 @@ pub(crate) fn run(
             } else {
                 action
             };
+            let action = match action {
+                Action::Split(_) | Action::NewConsole => {
+                    let remote = focus.selected.get().and_then(|id| panes.get(&id))
+                        .and_then(|pane| pane.remote.as_ref());
+                    if let Some(remote) = remote {
+                        let placement = match action {
+                            Action::Split(axis) => launcher::Placement::from_axis(axis),
+                            _ => launcher::Placement::Automatic,
+                        };
+                        Action::OpenSsh(remote.snapshot.target.clone(), placement)
+                    } else {
+                        action
+                    }
+                }
+                Action::StartExisting(stamp) if panes.get(&stamp.console).is_some_and(|p| p.kind == PaneKind::Ssh) => {
+                    if !focus.owns(stamp) || !panes.get(&stamp.console)
+                        .is_some_and(|pane| pane.start_label(registered_mode).is_some())
+                    {
+                        continue;
+                    }
+                    Action::RestartSsh(stamp.console)
+                }
+                Action::SshFolder(kind, event) => {
+                    use ssh_dialog::Event;
+                    let open = match kind {
+                        ssh::Kind::Project => launcher.as_ref().is_some_and(launcher::Launcher::is_open),
+                        ssh::Kind::Bookmark => bookmarks_panel.as_ref().is_some_and(bookmarks::Bookmarks::is_open),
+                    };
+                    if !open || !focus.observe_window() || focus.confirming_dialog.get() || focus.launch.get().is_some() {
+                        continue;
+                    }
+                    let row = |target: &ssh::Target| {
+                        ssh_folders.iter().find(|r| r.target == *target && target.kind == kind)
+                    };
+                    if let Event::Open(target, placement) = event {
+                        if row(&target).is_none() {
+                            continue;
+                        }
+                        Action::OpenSsh(target, placement)
+                    } else {
+                        let edit = match event {
+                            Event::Add => {
+                                let saved = focus.with_modal_dialog(
+                                    || ssh_dialog::show(&mut window, kind),
+                                    || refocus_open_panel(&mut launcher, &mut bookmarks_panel, &mut settings_panel),
+                                );
+                                claim_focused_overlay(&focus, &window, &root);
+                                let Some(target) = saved else { continue };
+                                if ssh_folders.iter().any(|r| target.matches_row(r)
+                                    || (kind == ssh::Kind::Bookmark && target.same_folder(&r.target)))
+                                {
+                                    folder_error(&mut launcher, &mut bookmarks_panel, &mut console_notice,
+                                        "This SSH folder is already saved. Remove it before changing its launch choice.".into());
+                                    continue;
+                                }
+                                ssh::Edit::Add(ssh::Row::new(target))
+                            }
+                            Event::Open(..) => unreachable!(),
+                            Event::TogglePin(target) => {
+                                let Some(item) = row(&target) else { continue };
+                                ssh::Edit::Pin(target, !item.pinned)
+                            }
+                            Event::Rename(target, name) => {
+                                if row(&target).is_none() { continue; }
+                                match kind {
+                                    ssh::Kind::Project => launcher.as_mut().unwrap().end_rename(),
+                                    ssh::Kind::Bookmark => bookmarks_panel.as_mut().unwrap().end_rename(),
+                                }
+                                ssh::Edit::Rename(target, name)
+                            }
+                            Event::Remove(target) => {
+                                if row(&target).is_none() { continue; }
+                                ssh::Edit::Remove(target)
+                            }
+                        };
+                        if let Err(message) = queue_ssh_edit(&mut preferences, &mut preference_request,
+                            &mut ssh_writes, edit)
+                        {
+                            folder_error(&mut launcher, &mut bookmarks_panel, &mut console_notice, message);
+                        }
+                        continue;
+                    }
+                }
+                other => other,
+            };
             match action {
                 Action::OpenLauncher | Action::LocateFolder(_) => {
                     let Some(panel) = &mut launcher else {
@@ -6195,7 +6431,7 @@ pub(crate) fn run(
                     if let Some(other) = bookmarks_panel.as_mut().filter(|b| b.is_open()) {
                         other.close();
                     }
-                    let rows = launcher_rows(&registry, &launcher_records, &panes, &launcher_missing);
+                    let rows = project_rows(&registry, &launcher_records, &panes, &launcher_missing, &ssh_folders);
                     let anchor = top_bar.projects_rect().map_or(12, |rect| rect.x);
                     panel.open(
                         (window.w(), window.h()),
@@ -6484,6 +6720,7 @@ pub(crate) fn run(
                     let mut pick: Option<(Option<PathBuf>, Option<PathBuf>)> = None;
                     let mut picked_text: Option<String> = None;
                     match event {
+                        Event::Ssh(event) => send.send(Action::SshFolder(ssh::Kind::Project, event)),
                         Event::Dismiss => {
                             if launcher_launch.take().is_some() {
                                 // Escape during startup cancels that launch.
@@ -6506,7 +6743,7 @@ pub(crate) fn run(
                             ) {
                                 panel.set_banner(launcher::Banner::Error(message));
                             }
-                            panel.set_rows(launcher_rows(&registry, &launcher_records, &panes, &launcher_missing));
+                            panel.set_rows(project_rows(&registry, &launcher_records, &panes, &launcher_missing, &ssh_folders));
                         }
                         Event::TogglePin { key } => {
                             let pinned = !launcher_records
@@ -6523,7 +6760,7 @@ pub(crate) fn run(
                             ) {
                                 panel.set_banner(launcher::Banner::Error(message));
                             }
-                            panel.set_rows(launcher_rows(&registry, &launcher_records, &panes, &launcher_missing));
+                            panel.set_rows(project_rows(&registry, &launcher_records, &panes, &launcher_missing, &ssh_folders));
                         }
                         Event::Remove { key } => {
                             // History only: the registration, any open console
@@ -6540,7 +6777,7 @@ pub(crate) fn run(
                             ) {
                                 panel.set_banner(launcher::Banner::Error(message));
                             }
-                            panel.set_rows(launcher_rows(&registry, &launcher_records, &panes, &launcher_missing));
+                            panel.set_rows(project_rows(&registry, &launcher_records, &panes, &launcher_missing, &ssh_folders));
                         }
                         Event::Relocate { key } => {
                             let usual = folder_picker::start_directory(
@@ -6603,15 +6840,15 @@ pub(crate) fn run(
                                     launcher_rows(&registry, &launcher_records, &panes, &launcher_missing)
                                         .into_iter()
                                         .find(|row| {
-                                            &row.key == key
+                                            row.key.local() == Some(key)
                                                 && row.project
                                                     .and_then(|id| registry.get(id))
                                                     .is_some_and(|project| project.still_in_place())
                                         })
                                 });
                                 if let Some(row) = present {
-                                    launcher_missing.remove(&row.key);
-                                    panel.set_rows(launcher_rows(&registry, &launcher_records, &panes, &launcher_missing));
+                                    if let Some(key) = row.key.local() { launcher_missing.remove(key); }
+                                    panel.set_rows(project_rows(&registry, &launcher_records, &panes, &launcher_missing, &ssh_folders));
                                     panel.set_banner(launcher::Banner::Error(
                                         launcher::relocate_refused_message(&row.name),
                                     ));
@@ -6674,7 +6911,7 @@ pub(crate) fn run(
                     if let Some(other) = launcher.as_mut().filter(|l| l.is_open()) {
                         other.close();
                     }
-                    let rows = bookmark_rows(&registry, &bookmark_records);
+                    let rows = bookmark_rows(&registry, &bookmark_records, &ssh_folders);
                     let anchor = top_bar.bookmarks_rect().map_or(12, |rect| rect.x);
                     panel.open(
                         (window.w(), window.h()),
@@ -6696,6 +6933,7 @@ pub(crate) fn run(
                     let mut close = false;
                     let mut pick = false;
                     match event {
+                        Event::Ssh(event) => send.send(Action::SshFolder(ssh::Kind::Bookmark, event)),
                         Event::Dismiss => close = true,
                         Event::TogglePin { key } => {
                             if let Some(record) =
@@ -6711,7 +6949,7 @@ pub(crate) fn run(
                                     panel.set_banner(launcher::Banner::Error(message));
                                 }
                             }
-                            panel.set_rows(bookmark_rows(&registry, &bookmark_records));
+                            panel.set_rows(bookmark_rows(&registry, &bookmark_records, &ssh_folders));
                         }
                         Event::Remove { key } => {
                             // The list only: the folder and any terminal in it
@@ -6725,7 +6963,7 @@ pub(crate) fn run(
                                     panel.set_banner(launcher::Banner::Error(message));
                                 }
                             }
-                            panel.set_rows(bookmark_rows(&registry, &bookmark_records));
+                            panel.set_rows(bookmark_rows(&registry, &bookmark_records, &ssh_folders));
                         }
                         Event::Rename { key, name } => {
                             // An empty name brings the folder's own name back.
@@ -6748,7 +6986,7 @@ pub(crate) fn run(
                                 }
                             }
                             panel.end_rename();
-                            panel.set_rows(bookmark_rows(&registry, &bookmark_records));
+                            panel.set_rows(bookmark_rows(&registry, &bookmark_records, &ssh_folders));
                         }
                         Event::AddFolder => pick = true,
                         Event::Open {
@@ -6769,7 +7007,7 @@ pub(crate) fn run(
                                 panel.set_banner(launcher::Banner::Error(
                                     bookmarks::unavailable_message(&name),
                                 ));
-                                panel.set_rows(bookmark_rows(&registry, &bookmark_records));
+                                panel.set_rows(bookmark_rows(&registry, &bookmark_records, &ssh_folders));
                             }
                         }
                     }
@@ -6808,7 +7046,7 @@ pub(crate) fn run(
                                         ) {
                                             panel.set_banner(launcher::Banner::Error(message));
                                         }
-                                        panel.set_rows(bookmark_rows(&registry, &bookmark_records));
+                                        panel.set_rows(bookmark_rows(&registry, &bookmark_records, &ssh_folders));
                                         if let Some(key) = key {
                                             panel.select_key(&key);
                                         }
@@ -6981,18 +7219,18 @@ pub(crate) fn run(
                     }
                     continue;
                 }
-                Action::NewTerminal => {
-                    // The user's shell in the home folder, tied to no project:
-                    // nothing is registered, nothing is written to the project
-                    // history, no plant is read. A bookmark names the folder
-                    // it starts in and the title it takes.
-                    let start = next_terminal_start.take();
-                    let wanted_placement = next_terminal_placement
-                        .take()
-                        .unwrap_or(launcher::Placement::Automatic);
-                    let attempt = (|| -> Result<(ConsoleId, Session), String> {
+                Action::NewTerminal | Action::OpenSsh(..) | Action::RestartSsh(_) => {
+                    // Local and SSH terminals share placement, capacity and PTY
+                    // ownership. Only a local launch consumes a local bookmark.
+                    let (start, placement, existing) = match &action {
+                        Action::OpenSsh(_, placement) => (None, *placement, None),
+                        Action::RestartSsh(id) => (None, launcher::Placement::Automatic, Some(*id)),
+                        _ => (next_terminal_start.take(), next_terminal_placement.take()
+                            .unwrap_or(launcher::Placement::Automatic), None),
+                    };
+                    let attempt = (|| -> Result<(ConsoleId, Session, Option<RemotePane>), String> {
                         if !registered_mode || registration.is_none() {
-                            return Err("Plain terminals are not available here.".to_owned());
+                            return Err("Terminals are not available here.".to_owned());
                         }
                         if pending_launch.is_some()
                             || pending_retirement.is_some()
@@ -7011,9 +7249,8 @@ pub(crate) fn run(
                                 "Your home folder could not be found. Set HOME and try again.",
                             )?,
                         };
-                        let shell = registration::harness::user_shell();
-                        let placement = wanted_placement;
-                        let target = launcher::placement_target(placement, focus.selected.get());
+                        let target = existing.map(LaunchTarget::Existing).unwrap_or_else(||
+                            launcher::placement_target(placement, focus.selected.get()));
                         registered_console_capacity(&layout, workspaces.hidden_total(), target)?;
                         let size = initial_console_size(
                             &layout,
@@ -7030,34 +7267,66 @@ pub(crate) fn run(
                             return Err("Unable to allocate another console".to_owned());
                         }
                         let lease = admission.reserve().map_err(str::to_owned)?;
-                        let mut session = Session::open_plain_terminal(&shell, &cwd, size, lease)
-                            .map_err(|error| {
-                                format!("Could not start {}: {error}", shell.display())
-                            })?;
-                        let Some(id) = allocate_slot(&mut layout, target) else {
+                        let (remote, resume) = match &action {
+                            Action::OpenSsh(target, _) => {
+                                let snapshot = ssh::Pane::new(target.clone()).map_err(|e| e.to_string())?;
+                                (Some(RemotePane { snapshot, restored: false }), false)
+                            }
+                            Action::RestartSsh(id) => {
+                                let previous = panes.get(id).and_then(|p| p.remote.as_ref())
+                                    .ok_or("Missing SSH target")?;
+                                let (remote, resume) = previous.restart(*id, &panes, resume_sessions)
+                                    .map_err(|e| e.to_string())?;
+                                (Some(remote), resume)
+                            }
+                            _ => (None, false),
+                        };
+                        let mut session = if let Some(remote) = &remote {
+                            let command = ssh::command(&remote.snapshot, resume).map_err(|e| e.to_string())?;
+                            let mut session = Session::open_command_with_admission(command, &cwd, false, size, Some(lease))
+                                .map_err(|e| format!("Could not start SSH: {e}"))?;
+                            session.harness = remote.snapshot.target.program.label().to_owned();
+                            session
+                        } else {
+                            let shell = registration::harness::user_shell();
+                            Session::open_plain_terminal(&shell, &cwd, size, lease)
+                                .map_err(|error| format!("Could not start {}: {error}", shell.display()))?
+                        };
+                        let Some(id) = existing.or_else(|| allocate_slot(&mut layout, target)) else {
                             let _ = session.abort_registered_startup();
                             closing.extend(
                                 session.begin_shutdown(Instant::now() + SESSION_SHUTDOWN_TIMEOUT),
                             );
                             return Err("Unable to allocate another console".to_owned());
                         };
-                        Ok((id, session))
+                        Ok((id, session, remote))
                     })();
                     match attempt {
-                        Ok((id, session)) => {
+                        Ok((id, session, remote)) => {
                             close_open_panel(
                                 &mut launcher,
                                 &mut bookmarks_panel,
                                 &mut settings_panel,
                             );
                             layout_changes.mark_topology_changed();
-                            number += 1;
+                            let (title, custom) = if existing.is_some() {
+                                focus.paste.discard_session(id);
+                                let previous = remove_pane(&focus, &mut panes, id).expect("SSH pane");
+                                let labels = (previous.title.clone(), previous.custom_title());
+                                if let Some(old) = previous.remove_frame() {
+                                    closing.extend(old.borrow_mut().begin_shutdown(Instant::now() + SESSION_SHUTDOWN_TIMEOUT));
+                                }
+                                labels
+                            } else {
+                                number += 1;
+                                (format!("Console {number}"), String::new())
+                            };
                             let mut pane = new_pane(
                                 session,
                                 id,
-                                PaneKind::Terminal,
+                                if remote.is_some() { PaneKind::Ssh } else { PaneKind::Terminal },
                                 None,
-                                format!("Console {number}"),
+                                title,
                                 focus.clone(),
                                 send,
                                 reader_enabled.then_some(send),
@@ -7066,6 +7335,18 @@ pub(crate) fn run(
                                 document_reader,
                                 send,
                             );
+                            pane.remote = remote;
+                            pane.set_custom_title(&custom);
+                            if let Action::OpenSsh(target, _) = &action {
+                                // Split and New console can outlive the snapshot's saved row.
+                                if ssh_folders.iter().any(|row| row.target == *target) {
+                                    if let Err(message) = queue_ssh_edit(&mut preferences, &mut preference_request,
+                                        &mut ssh_writes, ssh::Edit::Touch(target.clone(), unix_now()))
+                                    {
+                                        console_notice = Some((message, Instant::now()));
+                                    }
+                                }
+                            }
                             if let Some(start) = start {
                                 // The title is the user's text: they can edit or
                                 // clear it. The folder is remembered with the
@@ -7094,11 +7375,7 @@ pub(crate) fn run(
                             reproject = true;
                         }
                         Err(message) => {
-                            match bookmarks_panel.as_mut().filter(|panel| panel.is_open()) {
-                                // The panel is up over the notice strip: say it there.
-                                Some(panel) => panel.set_banner(launcher::Banner::Error(message)),
-                                None => console_notice = Some((message, Instant::now())),
-                            }
+                            folder_error(&mut launcher, &mut bookmarks_panel, &mut console_notice, message);
                         }
                     }
                     continue;
@@ -8926,6 +9203,9 @@ pub(crate) fn run(
                 | Action::BookmarkTerminal(_)
                 | Action::NewConsole
                 | Action::NewTerminal
+                | Action::OpenSsh(..)
+                | Action::RestartSsh(_)
+                | Action::SshFolder(..)
                 | Action::ConsoleNotice(_)
                 | Action::RegisterPicked(_)
                 | Action::OpenSettings
@@ -9020,7 +9300,7 @@ pub(crate) fn run(
                     restart_as_plain_terminal!(id, folder, None);
                 }
                 Action::ResumeFallback(id, folder) => {
-                    if !panes.get(&id).is_some_and(|pane| pane.kind != PaneKind::Terminal) {
+                    if !panes.get(&id).is_some_and(|pane| pane.kind == PaneKind::Project) {
                         continue;
                     }
                     let before = focus.selected.get();
@@ -10854,6 +11134,9 @@ pub(crate) fn run(
             .get()
             .and_then(|id| panes.get(&id))
             .map(|pane| {
+                if let Some(remote) = &pane.remote {
+                    return (format!("SSH {}", remote.snapshot.target.destination), Some(remote.snapshot.target.folder.clone()));
+                }
                 if pane.kind == PaneKind::Terminal {
                     return ("Terminal".to_owned(), None);
                 }
@@ -11094,7 +11377,7 @@ pub(crate) fn run(
                 if panel.is_open() {
                     // Consoles opening and closing change the active counts;
                     // `set_rows` redraws only when the rows differ.
-                    panel.set_rows(launcher_rows(&registry, &launcher_records, &panes, &launcher_missing));
+                    panel.set_rows(project_rows(&registry, &launcher_records, &panes, &launcher_missing, &ssh_folders));
                     let anchor = top_bar.projects_rect().map_or(12, |rect| rect.x);
                     panel.relayout(
                         (window.w(), window.h()),
@@ -11115,8 +11398,10 @@ pub(crate) fn run(
                         let session = session.borrow();
                         if session.user_stop_requested {
                             "Stopped"
-                        } else if session.exit_status.is_some() {
+                        } else if session.exit_status.is_some() || session.connection_closed {
                             "Exited"
+                        } else if pane.kind == PaneKind::Ssh {
+                            "Running"
                         } else {
                             "Connected"
                         }
@@ -11525,6 +11810,17 @@ pub(crate) fn run(
                 let revealed = session.show_output(visible);
                 let turn = output_console == Some(id) || (every_turn && ready.contains(&id));
                 let output_changed = (turn || revealed) && session.receive();
+                // Keep SSH's grid and diagnostics until an explicit retry.
+                // Reap the child once the bounded output drain has finished.
+                if pane.remote.is_some() && !session.user_stop_requested && session.child.is_some()
+                    && (session.exit_status.is_some() || session.connection_closed)
+                    && session.can_retry()
+                {
+                    let deadline = Instant::now() + SESSION_SHUTDOWN_TIMEOUT;
+                    if let Ok(cleanup) = session.retire_for_retry(deadline) {
+                        closing.extend(cleanup);
+                    }
+                }
                 // A minimized console's dock chip shows new output; so does
                 // one in a hidden workspace once it is shown and minimized.
                 if output_changed && !visible && (layout.is_minimized(id) || !layout.contains(id)) {
@@ -11744,7 +12040,7 @@ pub(crate) fn run(
         let show_start = show_lifecycle && start_label.is_some();
         let allow_start = show_start
             && starting_pane
-                .is_some_and(|pane| pane.project.is_some() || pane.kind == PaneKind::Terminal);
+                .is_some_and(|pane| pane.project.is_some() || pane.kind != PaneKind::Project);
         let show_review = review_enabled
             && show_lifecycle
             && focus

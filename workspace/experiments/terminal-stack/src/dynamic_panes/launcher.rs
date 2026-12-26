@@ -12,7 +12,7 @@
 //! history" never reach a project folder or a running process.
 use super::overlay::{place_panel, Bounds, OutsidePress, Overlay};
 use super::registration::{harness::HarnessKind, LauncherRecord};
-use super::sidebar::ellipsise_middle;
+use super::ssh_dialog::{Folder, Focus as PanelFocus};
 use super::*;
 use crate::icons::{self, Icon};
 use crate::theme::tokens::tokens;
@@ -79,8 +79,7 @@ impl Placement {
 /// One project in the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Row {
-    /// The saved record's key: the project's canonical folder path.
-    pub(super) key: PathBuf,
+    pub(super) key: Folder,
     /// The session id when the folder is registered and still the same folder.
     pub(super) project: Option<usize>,
     pub(super) name: String,
@@ -94,9 +93,30 @@ pub(super) struct Row {
     pub(super) available: bool,
 }
 
+pub(super) fn append_ssh(rows: &mut Vec<Row>, saved: &[ssh::Row]) {
+    for record in saved {
+        let target = &record.target;
+        if target.kind != ssh::Kind::Project {
+            continue;
+        }
+        rows.push(Row {
+            key: Folder::Ssh(target.clone()),
+            name: record.name.clone(),
+            path: format!("SSH {} · {}", target.destination, target.folder),
+            pinned: record.pinned,
+            last_opened: record.last_opened,
+            available: true,
+            project: None,
+            active: 0,
+            harness: HarnessKind::Shell,
+        });
+    }
+}
+
 /// What the launcher asks `run()` to do.
 #[derive(Clone, Debug)]
 pub(super) enum Event {
+    Ssh(ssh_dialog::Event),
     Dismiss,
     Open {
         key: PathBuf,
@@ -171,7 +191,7 @@ pub(super) fn build_rows(
             continue;
         }
         rows.push(Row {
-            key: path.clone(),
+            key: Folder::Local(path.clone()),
             project: Some(*id),
             name: record
                 .and_then(|record| record.name.clone())
@@ -191,7 +211,7 @@ pub(super) fn build_rows(
             continue;
         }
         rows.push(Row {
-            key: record.path.clone(),
+            key: Folder::Local(record.path.clone()),
             project: None,
             name: record
                 .name
@@ -488,6 +508,8 @@ impl R {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Frame_ {
+    pub(super) compact: bool,
+    pub(super) show_caption: bool,
     pub(super) close: R,
     pub(super) search: R,
     pub(super) segments: [R; 3],
@@ -501,11 +523,22 @@ pub(super) struct Frame_ {
 /// tall (0 for none). The banner takes its height from the list, never from
 /// the footer.
 pub(super) fn frame_with_banner(w: i32, h: i32, banner_h: i32) -> Frame_ {
-    let mut x = 116;
+    // Keep a full selected row even with a one-line error at the window
+    // minimum. Share the search line and reuse the subtitle for SSH hover.
+    let room = h - (FOOTER_AREA - 6) - 8 - LIST_TOP;
+    let compact = room < ROW_H;
+    let show_caption = room >= ROW_H + banner_h;
+    let search_y = if compact { 68 } else { SEARCH_Y };
+    let list_top = if compact { search_y + SEARCH_H + 8 } else { LIST_TOP };
+    let mut x = if compact {
+        w - PAD - Placement::ALL.map(Placement::width).iter().sum::<i32>() - 2 * 4
+    } else {
+        116
+    };
     let segments = Placement::ALL.map(|placement| {
         let rect = R {
             x,
-            y: PLACEMENT_Y,
+            y: if compact { search_y + (SEARCH_H - SEGMENT_H) / 2 } else { PLACEMENT_Y },
             w: placement.width(),
             h: SEGMENT_H,
         };
@@ -514,12 +547,14 @@ pub(super) fn frame_with_banner(w: i32, h: i32, banner_h: i32) -> Frame_ {
     });
     let footer = R {
         x: PAD,
-        y: h - FOOTER_AREA + 6,
+        y: if show_caption { h - FOOTER_AREA + 6 } else { h - 50 },
         w: w - 2 * PAD,
         h: 40,
     };
     let list_bottom = footer.y - 8 - banner_h;
     Frame_ {
+        compact,
+        show_caption,
         close: R {
             x: w - 44,
             y: 14,
@@ -528,16 +563,16 @@ pub(super) fn frame_with_banner(w: i32, h: i32, banner_h: i32) -> Frame_ {
         },
         search: R {
             x: PAD,
-            y: SEARCH_Y,
-            w: w - 2 * PAD,
+            y: search_y,
+            w: if compact { segments[0].x - PAD - 10 } else { w - 2 * PAD },
             h: SEARCH_H,
         },
         segments,
         list: R {
             x: 0,
-            y: LIST_TOP,
+            y: list_top,
             w,
-            h: (list_bottom - LIST_TOP).max(0),
+            h: (list_bottom - list_top).max(0),
         },
         banner: (banner_h > 0).then_some(R {
             x: PAD,
@@ -548,7 +583,7 @@ pub(super) fn frame_with_banner(w: i32, h: i32, banner_h: i32) -> Frame_ {
         footer,
         caption: R {
             x: PAD,
-            y: footer.y + footer.h + 6,
+            y: if show_caption { footer.y + footer.h + 6 } else { 42 },
             w: w - 2 * PAD,
             h: 22,
         },
@@ -673,12 +708,24 @@ enum Hit {
     Pin(usize),
     More(usize),
     Footer,
+    AddSsh,
+}
+
+fn footer_focus(hit: Option<Hit>) -> PanelFocus {
+    match hit {
+        Some(Hit::Footer) => PanelFocus::Local,
+        Some(Hit::AddSsh) => PanelFocus::Ssh,
+        _ => PanelFocus::Search,
+    }
 }
 
 // --- State -----------------------------------------------------------------
 
 struct State {
     rows: Vec<Row>,
+    focus: PanelFocus,
+    renaming: Option<ssh::Target>,
+    ssh_width: i32,
     query: String,
     placement: Placement,
     /// Index into the shown list.
@@ -714,6 +761,9 @@ impl State {
     fn new() -> Self {
         Self {
             rows: Vec::new(),
+            focus: PanelFocus::Search,
+            renaming: None,
+            ssh_width: 120,
             query: String::new(),
             placement: Placement::Automatic,
             selected: 0,
@@ -759,7 +809,11 @@ impl State {
                 return Some(Hit::Placement(placement));
             }
         }
-        if frame.footer.contains(x, y) {
+        let [local, ssh] = ssh_dialog::footer(frame.footer, self.ssh_width);
+        if ssh.contains(x, y) {
+            return Some(Hit::AddSsh);
+        }
+        if local.contains(x, y) {
             return Some(Hit::Footer);
         }
         let (item, top) = self.item_at(&frame, x, y)?;
@@ -773,7 +827,7 @@ impl State {
             Hit::Pin(index)
         } else if parts.open.contains(x, y) {
             Hit::Open(index)
-        } else if parts.harness.contains(x, y) {
+        } else if parts.harness.contains(x, y) && self.rows[index].key.local().is_some() {
             Hit::Harness(index)
         } else {
             Hit::Row(index)
@@ -949,7 +1003,11 @@ fn paint(widget: &Widget, state: &State, search_has_text: bool) {
         Align::Left | Align::Inside,
     );
     text(
-        "Open an independent terminal in a project folder.",
+        if state.renaming.is_some() {
+            "Type a project name. Enter saves, Esc cancels."
+        } else {
+            "Open an independent terminal in a project folder."
+        },
         R {
             x: 24,
             y: 42,
@@ -1003,7 +1061,7 @@ fn paint(widget: &Widget, state: &State, search_has_text: bool) {
             8,
         );
     });
-    draw::set_draw_color(colour(t.border_input));
+    draw::set_draw_color(colour(if state.focus == PanelFocus::Search { t.accent_border } else { t.border_input }));
     draw::draw_rounded_rect(
         ox + frame.search.x,
         oy + frame.search.y,
@@ -1039,13 +1097,15 @@ fn paint(widget: &Widget, state: &State, search_has_text: bool) {
     let _ = search_has_text;
 
     // Placement.
-    super::sidebar::spaced_label(
-        "PLACEMENT",
-        ox + PAD + 2,
-        oy + PLACEMENT_Y,
-        SEGMENT_H,
-        colour(t.muted),
-    );
+    if !frame.compact {
+        super::sidebar::spaced_label(
+            "PLACEMENT",
+            ox + PAD + 2,
+            oy + PLACEMENT_Y,
+            SEGMENT_H,
+            colour(t.muted),
+        );
+    }
     for (placement, rect) in Placement::ALL.into_iter().zip(frame.segments) {
         let selected = state.placement == placement;
         let hovered = state.hover == Some(Hit::Placement(placement));
@@ -1088,9 +1148,9 @@ fn paint(widget: &Widget, state: &State, search_has_text: bool) {
     draw::set_draw_color(colour(t.border));
     draw::draw_line(
         ox + PAD,
-        oy + PLACEMENT_Y + SEGMENT_H + 10,
+        oy + frame.list.y - 6,
         ox + w - PAD,
-        oy + PLACEMENT_Y + SEGMENT_H + 10,
+        oy + frame.list.y - 6,
     );
 
     // The list, clipped to its viewport.
@@ -1193,65 +1253,27 @@ fn paint(widget: &Widget, state: &State, search_has_text: bool) {
         }
     }
 
-    // Footer: open a folder that is not listed yet.
-    let footer_hover = state.hover == Some(Hit::Footer);
-    fill_round(
-        frame.footer,
-        ox,
-        oy,
-        8,
-        if footer_hover && state.pressed == Some(Hit::Footer) {
-            t.accent_press
-        } else if footer_hover {
-            t.accent_hover
-        } else {
-            t.highlight_fill
-        },
-        Some(t.accent_border),
+    ssh_dialog::paint_footer(
+        (ox, oy), ssh_dialog::footer(frame.footer, state.ssh_width),
+        "Open project directory…", state.focus, footer_focus(state.hover), footer_focus(state.pressed),
     );
-    icons::draw_in(
-        Icon::Plus,
-        ox + frame.footer.x + 6,
-        oy + frame.footer.y,
-        30,
-        frame.footer.h,
-        18,
-        t.link,
-    );
-    text(
-        "Open project directory…",
-        R {
-            x: frame.footer.x + 40,
-            y: frame.footer.y,
-            w: frame.footer.w - 80,
-            h: frame.footer.h,
-        },
-        ox,
-        oy,
-        14,
-        true,
-        t.link,
-        Align::Left | Align::Inside,
-    );
-    icons::draw_in(
-        Icon::ChevronRight,
-        ox + frame.footer.x + frame.footer.w - 36,
-        oy + frame.footer.y,
-        28,
-        frame.footer.h,
-        16,
-        t.link,
-    );
-    text(
-        "Opening a project creates a new console. Existing sessions keep running.",
-        frame.caption,
-        ox,
-        oy,
-        11,
-        false,
-        t.muted,
-        Align::Left | Align::Inside,
-    );
+    if frame.show_caption {
+        text(
+            "Opening a project creates a new console. Existing sessions keep running.",
+            frame.caption,
+            ox,
+            oy,
+            11,
+            false,
+            t.muted,
+            Align::Left | Align::Inside,
+        );
+    }
+    if let Some(Hit::Row(index) | Hit::Open(index)) = state.hover {
+        if let Some(row) = state.rows.get(index) {
+            ssh_dialog::hover_destination(&row.key, frame.caption, ox, oy);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1324,9 +1346,7 @@ fn paint_row(
         ink,
         Align::Left | Align::Inside,
     );
-    let path = ellipsise_middle(&home_abbreviated(&row.path), &|candidate| {
-        measure(candidate, 12, false) <= room
-    });
+    let path = row.key.path_line(&row.path, room);
     text(
         &path,
         R {
@@ -1349,6 +1369,8 @@ fn paint_row(
             "Unavailable · folder missing or replaced".to_owned(),
             t.warning,
         )
+    } else if matches!(row.key, Folder::Ssh(_)) && row.last_opened == 0 && row.active == 0 {
+        (t.faint, "Not opened yet".to_owned(), t.muted)
     } else if row.active > 0 {
         (
             t.accent_bright,
@@ -1380,47 +1402,51 @@ fn paint_row(
         Align::Left | Align::Inside,
     );
 
-    // Harness chip.
-    let chip_hover = hover == Some(Hit::Harness(index));
-    fill_round(
-        parts.harness,
-        ox,
-        oy,
-        6,
-        if chip_hover { t.highlight_fill } else { t.input },
-        Some(if chip_hover {
-            t.accent_border
-        } else {
-            t.border_input
-        }),
-    );
-    // The harness is named by its label; the same terminal glyph on every
-    // chip said nothing.
-    let label = ellipsise_end(row.harness.label(), 13, false, parts.harness.w - 40);
-    text(
-        &label,
-        R {
-            x: parts.harness.x + 12,
-            y: parts.harness.y,
-            w: parts.harness.w - 38,
-            h: parts.harness.h,
-        },
-        ox,
-        oy,
-        13,
-        false,
-        if chip_hover { t.text_strong } else { t.text },
-        Align::Left | Align::Inside,
-    );
-    icons::draw_in(
-        Icon::ChevronDown,
-        ox + parts.harness.x + parts.harness.w - 26,
-        oy + parts.harness.y,
-        20,
-        parts.harness.h,
-        14,
-        t.muted,
-    );
+    if let Folder::Ssh(target) = &row.key {
+        text(target.program.label(), parts.harness, ox, oy, 13, false, t.text, Align::Center | Align::Inside);
+    } else {
+        // Harness chip.
+        let chip_hover = hover == Some(Hit::Harness(index));
+        fill_round(
+            parts.harness,
+            ox,
+            oy,
+            6,
+            if chip_hover { t.highlight_fill } else { t.input },
+            Some(if chip_hover {
+                t.accent_border
+            } else {
+                t.border_input
+            }),
+        );
+        // The harness is named by its label; the same terminal glyph on every
+        // chip said nothing.
+        let label = ellipsise_end(row.harness.label(), 13, false, parts.harness.w - 40);
+        text(
+            &label,
+            R {
+                x: parts.harness.x + 12,
+                y: parts.harness.y,
+                w: parts.harness.w - 38,
+                h: parts.harness.h,
+            },
+            ox,
+            oy,
+            13,
+            false,
+            if chip_hover { t.text_strong } else { t.text },
+            Align::Left | Align::Inside,
+        );
+        icons::draw_in(
+            Icon::ChevronDown,
+            ox + parts.harness.x + parts.harness.w - 26,
+            oy + parts.harness.y,
+            20,
+            parts.harness.h,
+            14,
+            t.muted,
+        );
+    }
 
     // Open.
     let open_hover = hover == Some(Hit::Open(index));
@@ -1515,6 +1541,7 @@ pub(super) fn panel_shortcut(current: PaneCommand, key: Key, state: Shortcut) ->
 struct Shared {
     state: RefCell<State>,
     send: app::Sender<Action>,
+    field: ssh_dialog::NameField,
 }
 
 impl Shared {
@@ -1539,6 +1566,7 @@ impl Shared {
             }
             Hit::Harness(index) => {
                 let Some(row) = row(index) else { return };
+                let Folder::Local(key) = row.key else { return };
                 let labels = [
                     HarnessKind::ClaudeCode.label(),
                     HarnessKind::OpenCode.label(),
@@ -1568,30 +1596,44 @@ impl Shared {
                 {
                     // Choosing a harness is not a launch.
                     self.emit(Event::SetHarness {
-                        key: row.key,
+                        key,
                         harness: kind,
                     });
                 }
             }
             Hit::Pin(index) => {
                 if let Some(row) = row(index) {
-                    self.emit(Event::TogglePin { key: row.key });
+                    self.emit(match row.key {
+                        Folder::Local(key) => Event::TogglePin { key },
+                        Folder::Ssh(target) => Event::Ssh(ssh_dialog::Event::TogglePin(target)),
+                    });
                 }
             }
             Hit::More(index) => {
                 let Some(row) = row(index) else { return };
+                let second = match row.key {
+                    Folder::Local(_) => "Relocate…",
+                    Folder::Ssh(_) => "Rename",
+                };
                 let entries = [
                     menu_popup::Entry::new("Remove from history", true),
-                    menu_popup::Entry::new("Relocate…", true),
+                    menu_popup::Entry::new(second, true),
                 ];
                 let at = (canvas.x() + anchor.0, canvas.y() + anchor.1);
                 let limit = app::first_window().map(|window| window.w());
-                match menu_popup::popup(&entries, at.0, at.1, 170, limit) {
-                    Some(0) => self.emit(Event::Remove { key: row.key }),
-                    Some(1) => self.emit(Event::Relocate { key: row.key }),
+                match (menu_popup::popup(&entries, at.0, at.1, 170, limit), row.key) {
+                    (Some(0), Folder::Local(key)) => self.emit(Event::Remove { key }),
+                    (Some(1), Folder::Local(key)) => self.emit(Event::Relocate { key }),
+                    (Some(0), Folder::Ssh(target)) => self.emit(Event::Ssh(ssh_dialog::Event::Remove(target))),
+                    (Some(1), Folder::Ssh(target)) => {
+                        self.state.borrow_mut().renaming = Some(target);
+                        self.field.begin(&row.name);
+                        canvas.clone().redraw();
+                    }
                     _ => {}
                 }
             }
+            Hit::AddSsh => self.emit(Event::Ssh(ssh_dialog::Event::Add)),
             Hit::Footer => self.emit(Event::OpenDirectory),
         }
         let _ = w;
@@ -1605,12 +1647,28 @@ impl Shared {
             return;
         }
         let placement = self.state.borrow().placement;
-        self.emit(Event::Open {
-            key: row.key.clone(),
-            project: row.project,
-            harness: row.harness,
-            placement,
+        self.emit(match &row.key {
+            Folder::Ssh(target) => Event::Ssh(ssh_dialog::Event::Open(target.clone(), placement)),
+            Folder::Local(key) => Event::Open {
+                key: key.clone(),
+                project: row.project,
+                harness: row.harness,
+                placement,
+            },
         });
+    }
+
+    /// Leave the name editor: the field is the (empty) filter again.
+    fn end_rename(&self, canvas: &Widget) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.renaming.take().is_none() {
+                return;
+            }
+            state.query.clear();
+        }
+        self.field.end();
+        canvas.clone().redraw();
     }
 
     /// Open the selected row (Enter in the search field).
@@ -1675,6 +1733,7 @@ fn handle_canvas(widget: &mut Widget, shared: &Rc<Shared>, event: fltk::enums::E
         fltk::enums::Event::Push => {
             let (x, y) = at(widget);
             let hit = shared.state.borrow().hit(widget.w(), widget.h(), x, y);
+            shared.state.borrow_mut().focus = PanelFocus::Search;
             shared.state.borrow_mut().pressed = hit;
             // A press in the list moves the selection to that row.
             if let Some(Hit::Row(index) | Hit::Harness(index) | Hit::Open(index)) = hit {
@@ -1734,9 +1793,10 @@ fn tooltip(hit: Hit) -> Option<&'static std::ffi::CStr> {
     Some(match hit {
         Hit::Close => c"Close (Esc)",
         Hit::Pin(_) => c"Pin to the top, or unpin",
-        Hit::More(_) => c"Remove from history, or relocate",
+        Hit::More(_) => c"More project actions",
         Hit::Harness(_) => c"Choose what to start in this project (does not open it)",
         Hit::Open(_) => c"Open a new console in this project",
+        Hit::AddSsh => c"Save an SSH folder without connecting",
         Hit::Footer => c"Register another project folder and open it",
         _ => return None,
     })
@@ -1782,7 +1842,9 @@ impl Launcher {
         let shared = Rc::new(Shared {
             state: RefCell::new(State::new()),
             send,
+            field: Default::default(),
         });
+        shared.state.borrow_mut().ssh_width = ssh_dialog::ssh_width();
         let dismiss: Rc<dyn Fn()> = Rc::new({
             let shared = shared.clone();
             move || shared.emit(Event::Dismiss)
@@ -1793,6 +1855,7 @@ impl Launcher {
         let mut search = Input::new(0, 0, 100, 24, None);
         let mut placeholder = Frame::new(0, 0, 100, 24, None);
         overlay.panel.end();
+        shared.field.attach(&search, &placeholder);
 
         canvas.draw({
             let shared = shared.clone();
@@ -1815,8 +1878,9 @@ impl Launcher {
             let canvas = canvas.clone();
             let mut placeholder = placeholder.clone();
             move |input| {
-                {
+                if shared.state.borrow().renaming.is_none() {
                     let mut state = shared.state.borrow_mut();
+                    state.focus = PanelFocus::Search;
                     state.query = input.value();
                     state.selected = 0;
                     state.scroll = 0;
@@ -1835,9 +1899,29 @@ impl Launcher {
         super::text_edit_menu::install(&mut search, {
             let shared = shared.clone();
             let canvas = canvas.clone();
-            move |_, event| match event {
+            move |input, event| match event {
+                fltk::enums::Event::Push => {
+                    shared.state.borrow_mut().focus = PanelFocus::Search;
+                    canvas.clone().redraw();
+                    false
+                }
                 fltk::enums::Event::KeyDown => {
                     let key = app::event_key();
+                    let renaming = shared.state.borrow().renaming.clone();
+                    if let Some(target) = renaming {
+                        return match key {
+                            Key::Escape => {
+                                shared.end_rename(&canvas);
+                                true
+                            }
+                            Key::Enter | Key::KPEnter => {
+                                shared.emit(Event::Ssh(ssh_dialog::rename(target, input)));
+                                true
+                            }
+                            Key::Tab => true,
+                            _ => false,
+                        };
+                    }
                     if let Some(action) =
                         panel_shortcut(PaneCommand::Projects, key, app::event_state())
                     {
@@ -1847,6 +1931,7 @@ impl Launcher {
                     let (w, h) = (canvas.w(), canvas.h());
                     let step = |delta: i32| {
                         let mut state = shared.state.borrow_mut();
+                        state.focus = PanelFocus::Search;
                         let shown = state.shown().len();
                         state.selected = step_selection(state.selected, delta, shown);
                         state.settle(w, h);
@@ -1864,7 +1949,14 @@ impl Launcher {
                         Key::PageUp => step(-5),
                         Key::PageDown => step(5),
                         Key::Enter | Key::KPEnter => {
-                            shared.open_selected(&canvas);
+                            let focus = shared.state.borrow().focus;
+                            shared.state.borrow_mut().focus = PanelFocus::Search;
+                            match focus {
+                                PanelFocus::Search => shared.open_selected(&canvas),
+                                PanelFocus::Local => shared.emit(Event::OpenDirectory),
+                                PanelFocus::Ssh => shared.emit(Event::Ssh(ssh_dialog::Event::Add)),
+                            }
+                            canvas.clone().redraw();
                             true
                         }
                         Key::F10
@@ -1875,8 +1967,11 @@ impl Launcher {
                             shared.selected_menu(&canvas);
                             true
                         }
-                        // Tab would move focus out of the panel.
-                        Key::Tab => true,
+                        Key::Tab => {
+                            shared.state.borrow_mut().focus.step();
+                            canvas.clone().redraw();
+                            true
+                        }
                         _ => false,
                     }
                 }
@@ -1885,7 +1980,6 @@ impl Launcher {
         });
 
         placeholder.set_frame(fltk::enums::FrameType::NoBox);
-        placeholder.set_label("Find a project by name or path…");
         placeholder.set_label_size(14);
         placeholder.set_align(Align::Left | Align::Inside);
 
@@ -1954,13 +2048,15 @@ impl Launcher {
         controls.extend(Placement::ALL.into_iter().zip(frame.segments).map(|(placement, rect)| {
             placed(format!("launcher::Hit::Placement({placement:?})"), rect, true)
         }));
-        controls.push(placed("launcher::Hit::Footer".into(), frame.footer, true));
+        let [local, ssh] = ssh_dialog::footer(frame.footer, state.ssh_width);
+        controls.push(placed("launcher::Hit::Footer".into(), local, true));
+        controls.push(placed("launcher::Hit::AddSsh".into(), ssh, true));
         let list = frame.list;
         let mut top = list.y - state.scroll;
         for item in items(&state.rows, &state.shown()) {
             let shown = top + item.height() > list.y && top < list.y + list.h;
             if let Item::Row(index) = item {
-                let key = state.rows[index].key.display();
+                let key = &state.rows[index].path;
                 let parts = row_frame(w, top);
                 controls.push(placed(
                     format!("launcher::Hit::Row({key})"),
@@ -1973,7 +2069,9 @@ impl Launcher {
                     ("Pin", parts.pin),
                     ("More", parts.more),
                 ] {
-                    controls.push(placed(format!("launcher::Hit::{part}({key})"), rect, shown));
+                    if part != "Harness" || state.rows[index].key.local().is_some() {
+                        controls.push(placed(format!("launcher::Hit::{part}({key})"), rect, shown));
+                    }
                 }
             }
             top += item.height();
@@ -2006,6 +2104,11 @@ impl Launcher {
         let field = search_field(&frame);
         self.search
             .resize(panel.x + field.x, panel.y + field.y, field.w, field.h);
+        self.placeholder.set_label(if frame.compact {
+            "Find by name or path…"
+        } else {
+            "Find a project by name or path…"
+        });
         self.placeholder
             .resize(panel.x + field.x, panel.y + field.y, field.w, field.h);
         if self.search.value().is_empty() {
@@ -2018,6 +2121,8 @@ impl Launcher {
         {
             let mut state = self.shared.state.borrow_mut();
             state.rows = rows;
+            state.renaming = None;
+            state.focus = PanelFocus::Search;
             state.query.clear();
             state.selected = 0;
             state.scroll = 0;
@@ -2039,8 +2144,20 @@ impl Launcher {
         self.canvas.redraw();
     }
 
+    pub(super) fn select_ssh(&mut self, target: &ssh::Target) {
+        self.end_rename();
+        self.shared.state.borrow_mut().query.clear();
+        self.search.set_value("");
+        self.placeholder.show();
+        self.select(|key| matches!(key, Folder::Ssh(saved) if saved.same_folder(target)));
+    }
+
     /// Select (and scroll to) the row of the folder saved under `key`, if shown.
     pub(super) fn select_key(&mut self, key: &std::path::Path) {
+        self.select(|folder| folder == &key);
+    }
+
+    fn select(&mut self, matches: impl Fn(&Folder) -> bool) {
         if !self.is_open() {
             return;
         }
@@ -2049,7 +2166,7 @@ impl Launcher {
             let Some(position) = state
                 .shown()
                 .iter()
-                .position(|&index| state.rows[index].key == key)
+                .position(|&index| matches(&state.rows[index].key))
             else {
                 return;
             };
@@ -2131,6 +2248,10 @@ impl Launcher {
         self.layout_children(bounds);
         self.shared.state.borrow_mut().settle(bounds.w, bounds.h);
         self.canvas.redraw();
+    }
+
+    pub(super) fn end_rename(&mut self) {
+        self.shared.end_rename(&self.canvas);
     }
 
     /// Give the keyboard back to the search field (after a modal dialog that was
@@ -2345,7 +2466,7 @@ mod tests {
 
     fn row(name: &str, pinned: bool, last_opened: u64) -> Row {
         Row {
-            key: PathBuf::from(format!("/p/{name}")),
+            key: Folder::Local(PathBuf::from(format!("/p/{name}"))),
             project: Some(0),
             name: name.to_owned(),
             path: format!("/p/{name}"),
@@ -2769,6 +2890,21 @@ mod tests {
     fn folder_name_falls_back_to_the_whole_path() {
         assert_eq!(folder_name(Path::new("/work/app")), "app");
         assert_eq!(folder_name(Path::new("/")), "/");
+    }
+
+    #[test]
+    fn ssh_regression_short_panel_shows_the_whole_selected_row() {
+        // A 730 by 400 window leaves this much space for either list.
+        let heights = [0, banner_height(1)].map(|banner| {
+            let frame = frame_with_banner(700, 292, banner);
+            let bottom = frame.banner.unwrap_or(frame.footer).y;
+            assert!(frame.list.y + frame.list.h <= bottom);
+            frame.list.h
+        });
+        assert!(
+            heights.iter().all(|&h| h >= Item::Row(0).height()),
+            "list heights without and with an error banner: {heights:?}"
+        );
     }
 
     #[test]

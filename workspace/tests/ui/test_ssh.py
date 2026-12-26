@@ -119,6 +119,31 @@ class SshFolders(unittest.TestCase):
             self.assertIn("/srv/fern", s.launch(3, "elm.invalid"))
             self.assertFalse(s.prompts(), "an SSH pane started a local shell")
 
+    def test_ssh_start_retry_new_and_split(self):
+        with SshSession(["codex"]) as s:
+            s.fail.touch()
+            s.click(860, 500)  # Start console on the single restored pane
+            command = s.launch(1, "acorn.invalid")
+            time.sleep(0.8)  # let the failed client exit and its PTY retire
+            s.fail.unlink()
+            s.start()
+            self.assertEqual(s.launch(2, "acorn.invalid"), command)
+            replay(self, s, command, [["codex", "resume", "--last"]])
+
+            for index, chord in enumerate(("ctrl+shift+n", "ctrl+shift+h"), 3):
+                s.key(chord)  # New console, then Split below
+                replay(self, s, s.launch(index, "acorn.invalid"), [["codex"]])
+            self.assertFalse(s.prompts(), "an SSH pane started a local shell")
+            s.open_console()  # New terminal must still produce a local prompt
+            s.relaunch()
+            self.assertEqual(len(s.launches()), 4)
+            nodes = saved(s)["layout"]["nodes"]
+            self.assertEqual(sum(node.get("terminal", False) for node in nodes), 1)
+            ids = [node["ssh"]["session"] for node in nodes if "ssh" in node]
+            self.assertIn(session_id(1), ids)
+            self.assertEqual(len(ids), 3)
+            self.assertEqual(len(set(ids)), 3)
+
     def test_ssh_resume_and_retry(self):
         # One pane per workspace, including two pairs with distinct session IDs.
         programs = ["shell", *HARNESSES, "tmux", "tmux", "screen", "screen"]
@@ -195,8 +220,14 @@ class SshFolders(unittest.TestCase):
         replay(self, s, command, [LS, attach, SHELL], listing=listing, fail="screen")
         replay(self, s, command, [LS, create_screen(name)],
                listing=f"There is a screen on:\n{prefix}1 Socket in /run/demo.")
+        with self.subTest(screen="space in a different session's name"):
+            replay(self, s, command, [LS, create_screen(name)],
+                   listing=f"There is a screen on:\r\n\t42.{name} more\t(Detached)\n1 Socket in /run/demo.\r")
         replay(self, s, command, [LS, create_screen(name)],
                listing="No Sockets found in /run/demo.", status=1)
+        with self.subTest(screen="no sockets contradicted by a session"):
+            replay(self, s, command, [LS, SHELL],
+                   listing=f"No Sockets found in /run/demo.\n\t42.{name}\t(Detached)", status=1)
         replay(self, s, command, [LS, SHELL], listing=listing + f"\n\t51.{name}\t(Detached)")
         replay(self, s, command, [LS, SHELL], listing="Cannot open socket directory", status=2)
         replay(self, s, command, [SHELL], missing="screen")

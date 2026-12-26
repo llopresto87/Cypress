@@ -13,6 +13,7 @@ mod reader_prefs;
 #[cfg(all(test, feature = "plant-link-check"))]
 mod records_error_tests;
 mod shortcut_prefs;
+mod ssh_prefs;
 mod registry;
 #[cfg(unix)]
 mod startup;

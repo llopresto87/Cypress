@@ -143,6 +143,65 @@ fn ssh_preferences_preserve_remote_identity() -> io::Result<()> {
 }
 
 #[test]
+fn ssh_regression_stale_edits_cannot_restore_a_removed_or_replaced_row() -> io::Result<()> {
+    use ssh::{Edit, Kind, Program, Row, Target};
+
+    let (_scratch, directory, first) = store("ssh-stale")?;
+    let second = Preferences::open_at(&directory)?;
+    let target = Target {
+        kind: Kind::Bookmark,
+        destination: "dev@build-box".into(),
+        folder: "/srv/orchard".into(),
+        program: Program::Shell,
+    };
+    first.save_ssh(Edit::Add(Row::new(target.clone())))?;
+    let stale = second.load()?.ssh_folders.remove(0).target;
+    first.save_ssh(Edit::Remove(target.clone()))?;
+    let replacement = Row::new(Target { program: Program::Codex, ..target });
+    for expected in [vec![], vec![replacement]] {
+        if let Some(row) = expected.first() {
+            first.save_ssh(Edit::Add(row.clone()))?;
+        }
+        for edit in [
+            Edit::Touch(stale.clone(), 42),
+            Edit::Rename(stale.clone(), "Old orchard".into()),
+            Edit::Pin(stale.clone(), true),
+            Edit::Remove(stale.clone()),
+        ] {
+            // Either refusal or a no-op is safe, provided the disk state survives.
+            let _ = second.save_ssh(edit.clone());
+            assert_eq!(first.load()?.ssh_folders, expected, "stale {edit:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn ssh_regression_changes_from_two_windows_merge_by_field() -> io::Result<()> {
+    use ssh::{Edit, Kind, Program, Row, Target};
+
+    let (_scratch, directory, first) = store("ssh-merge")?;
+    let second = Preferences::open_at(&directory)?;
+    let row = Row::new(Target {
+        kind: Kind::Project,
+        destination: "dev@build-box".into(),
+        folder: "/srv/orchard".into(),
+        program: Program::Shell,
+    });
+    first.save_ssh(Edit::Add(row.clone()))?;
+    let stale = second.load()?.ssh_folders.remove(0).target;
+    let name = "New orchard".to_owned();
+    first.save_ssh(Edit::Rename(row.target.clone(), name.clone()))?;
+    second.save_ssh(Edit::Pin(stale, true))?;
+    first.save_ssh(Edit::Touch(row.target.clone(), 42))?;
+    assert_eq!(
+        second.load()?.ssh_folders,
+        [Row { name, pinned: true, last_opened: 42, ..row }]
+    );
+    Ok(())
+}
+
+#[test]
 fn the_paste_warning_is_saved_true_while_on_omitted_while_off_and_only_json_true_reads_on() -> io::Result<()> {
     let (_scratch, directory, store) = store("paste-warning")?;
     assert!(!store.load()?.appearance.confirm_multiline_paste, "a fresh file reads the warning on");

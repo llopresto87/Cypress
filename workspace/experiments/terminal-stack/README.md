@@ -57,7 +57,7 @@ a panel to the consoles.
 title, the harness label (Claude Code, OpenCode or Shell; dropped in a narrow
 pane) and five buttons: the pane menu (**...**), the Split and move menu,
 **Minimize**, **Zoom** and **Close**. In a narrow header Minimize and Zoom move
-into the pane menu. A console is one of two kinds:
+into the pane menu. A console is one of three kinds:
 
 - A **project console** is tied to a registered project folder, runs that
   project's harness in it, is numbered, and shows `01  <text> <project>` as its
@@ -68,11 +68,14 @@ into the pane menu. A console is one of two kinds:
   or the title text alone), and printed references are not detected. The sidebar
   shows a "No project" card for it. A plain terminal opened from a bookmark starts
   in that folder.
+- An **SSH pane** connects to a saved remote folder. Its terminal uses the
+  system SSH client and its files stay outside the local project inspector.
 
 Click the title (or press **F2** or **Ctrl+Shift+R**, or choose **Rename**) to
 edit the title text in place: Enter keeps it, Escape discards it, and 40
-characters are kept. A new pane takes the kind of the pane it is split from, so
-**Split** next to a plain terminal opens another plain terminal.
+characters are kept. **Split** next to a plain terminal opens another plain
+terminal. Use the placement controls in either list to open an SSH folder
+beside the selected pane.
 
 The **pane menu** lists **Start console** or **Retry console** (when offered),
 **Stop terminal**, **Review terminal screen** (macOS with accessibility only),
@@ -158,7 +161,7 @@ chooses a folder; **Bookmark this folder** in a plain terminal's pane menu
 bookmarks that terminal's current folder (Linux and macOS read it from the shell
 process; on Windows use Add folder). When a plain terminal closes, its last known
 folder is added as an unpinned recent entry. A project folder is listed under
-Projects, not here. At most 64 bookmarks are kept; the least recently opened
+Projects, not here. At most 64 local bookmarks are kept; the least recently opened
 unpinned one makes room and a pinned one is never dropped.
 
 **Projects** (Ctrl+Shift+P) is the launcher for project consoles: a search field,
@@ -169,7 +172,27 @@ history**, **Relocate...**; Shift+F10 opens the highlighted row's). **Open proje
 folder. Only one of Projects, Bookmarks and Settings is open at a time, and each
 closes with Escape.
 
-Wherever a folder is asked for (**Open project directory...**, **Relocate...**,
+**Add SSH…** in either panel saves a remote folder. From search, press
+Shift+Tab and Enter. Enter a host or SSH alias, optionally with a user
+(`dev@build-box`), and an absolute folder (`/srv/orchard`). **Launch** defaults
+to **Shell**. Choose a remote agent, **tmux** or **GNU Screen** if desired.
+**Save** returns to the list. **Open** connects with the system OpenSSH client,
+which needs an already trusted host, an authorized key usable without prompts
+and a POSIX-compatible remote login shell. Configure ports and identities in
+your trusted SSH config. Remove and add the row again to change its target or
+program. Existing panes retain their original selection. With an SSH pane
+selected, **New console** and **Split** start a fresh pane in the same remote
+folder with the same launch choice. **New terminal** always starts locally.
+
+**Start console** on a restored SSH pane reconnects to its saved folder.
+With resume on, the selected agent tries to continue the latest session
+for that folder, which may be a different conversation. Matching panes in any
+workspace with the same destination, folder and agent start fresh. Explicit
+tmux and Screen selections can reattach their own surviving sessions. With
+resume off, all start fresh. A failed program or resume opens a remote shell.
+Connection or directory errors stay visible for correction and explicit retry.
+
+Wherever a local folder is asked for (**Open project directory...**, **Relocate...**,
 **Browse...**, **Add folder...**) the workspace opens the system's folder chooser:
 native on Windows and macOS; on Linux GTK, `zenity` or `kdialog` when present,
 otherwise FLTK's own.
@@ -544,8 +567,8 @@ the original directory again to make the pane available if the directory has
 moved. Executables, shell environments, terminal transcripts, focus and temporary
 zoom stay out of preferences. Opening a workspace starts no process.
 
-A pane in which a coding harness was running when the workspace closed comes back
-able to resume that harness's session. While a pane runs, the workspace looks at
+A local pane in which a coding harness was running when the workspace closed comes back
+able to resume that harness's session. While a local pane runs, the workspace looks at
 most every five seconds, on a background thread, at the processes its shell (or
 its project console's harness) started, and once more as the window closes. The
 nearest interactive **Claude Code**, **OpenCode**, **Codex** or **Prime Agent**
@@ -632,6 +655,11 @@ by an older version loads; a file with a newer version than the build knows is
 refused rather than misread, and a damaged saved layout displays a warning while
 registered projects and window geometry remain available (change the layout to
 replace the damaged record).
+
+Saving any SSH folder or pane upgrades `workspace.json` to version 9.
+The file keeps that version even after all SSH entries are removed. Keep a
+pre-upgrade backup if an older build must read the settings. SSH rows and
+panes store the destination, folder and program, never key material.
 
 The first workspace is saved where the layout always was, so a window with one
 workspace writes the file it wrote before workspaces existed. More workspaces add
