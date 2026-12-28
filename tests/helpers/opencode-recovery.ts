@@ -21,6 +21,8 @@ function texts(): string[] {
     return x.text;
   });
 }
+let lookupUnavailable = false;
+let rejectNext: string | undefined;
 const ctx = {
   location: { directory: root },
   event: {
@@ -34,10 +36,16 @@ const ctx = {
   session: {
     async hook(name: string, fn: any) { hooks[name] = fn; },
     async get({ sessionID: id }: any) {
-      if (id === "ses_unknown") throw Error("unknown session");
+      if (lookupUnavailable || id === "ses_unknown") throw Error("unknown session");
       return { id, parentID: id === "ses_child" ? sessionID : undefined, location: ctx.location };
     },
-    async synthetic(x: any) { inbox.push(x); },
+    async synthetic(x: any) {
+      if (x.text === rejectNext) {
+        rejectNext = undefined;
+        throw Error("interrupted append");
+      }
+      inbox.push(x);
+    },
   },
   tool: { async hook(name: string, fn: any) { hooks[name] = fn; } },
   permission: { async hook() { throw Error("unsupported"); } },
@@ -49,8 +57,8 @@ async function event(id: string, sid = sessionID, type = "session.compaction.end
   events.emit("event", { id, type, location: { directory }, data: { sessionID: sid, reason: "auto", text: "PRIVATE" } });
   await processed;
 }
-const context = async (id = sessionID) => {
-  const a = { sessionID: id, agent: "orchestrator", messages: [{ role: "user", content: [{ type: "text", text: "task" }] }] };
+const context = async (id = sessionID, agent = "orchestrator") => {
+  const a = { sessionID: id, agent, messages: [{ role: "user", content: [{ type: "text", text: "task" }] }] };
   await hooks.context(a);
   return a.messages.map(m => m.content[0].text);
 };
@@ -85,6 +93,59 @@ try {
   assert.deepEqual(await context(), ["task"]);
   assert.equal(ledger().prompt_count, 2);
   assert.deepEqual(texts(), []);
+
+  // A helper can build a request in the same root session before the primary.
+  await event("evt_helper");
+  assert.deepEqual(await context(sessionID, "implementer"), ["task"]);
+  assert.deepEqual(texts(), []);
+  assert.equal(ledger().prompt_count, 2);
+  const restored = await context();
+  const checklist = restored[2];
+  assert.match(checklist, /CYPRESS recovery after compaction/);
+  assert.deepEqual(restored, [kernel, initial[1], checklist, "task"]);
+  assert.deepEqual(texts(), restored.slice(0, -1));
+
+  // Exercise an interruption at each append. The successful route must survive
+  // retry, and the next real compact owes a fresh set of all three parts.
+  const parts = [kernel, initial[1], checklist];
+  for (const [index, missed] of parts.entries()) {
+    await event("evt_interrupt_" + index);
+    rejectNext = missed;
+    await prompt();
+    assert.deepEqual(texts(), [...parts.filter(t => t !== missed), initial[2]]);
+    assert.equal(ledger().prompt_count, 1);
+    assert.deepEqual(await context(), [missed, "task"]);
+    assert.deepEqual(texts(), [missed]);
+    assert.equal(ledger().prompt_count, 1);
+    assert.deepEqual(await context(), ["task"]);
+    await prompt();
+    assert.deepEqual(texts(), [initial[3]]);
+  }
+
+  // If the route itself went missing, a reminder would refer to unseen
+  // suggestions. Repeat the full route, leaving delivered context alone.
+  await event("evt_route");
+  rejectNext = initial[2];
+  await prompt();
+  assert.deepEqual(texts(), parts);
+  await prompt();
+  assert.deepEqual(texts(), [initial[2]]);
+  await prompt();
+  assert.deepEqual(texts(), [initial[3]]);
+
+  // Interrupted persistence does not remove a part from the in-flight
+  // request. An unidentified continuation cannot claim the parent retry.
+  await event("evt_parent_retry");
+  rejectNext = checklist;
+  assert.deepEqual(await context(), [...parts, "task"]);
+  assert.deepEqual(texts(), [kernel, initial[1]]);
+  lookupUnavailable = true;
+  assert.deepEqual(await context(), ["task"]);
+  assert.deepEqual(texts(), []);
+  lookupUnavailable = false;
+  await event("evt_parent_retry"); // Duplicate completion, still just one part owed.
+  assert.deepEqual(await context(), [checklist, "task"]);
+  assert.deepEqual(texts(), [checklist]);
 
   const read = (path: string, extra = {}) => hooks["execute.after"]({
     sessionID, agent: "orchestrator", tool: "read", status: "completed", input: { path },
@@ -124,6 +185,22 @@ try {
   assert.deepEqual(texts(), [initial[2]]);
   await prompt();
   assert.deepEqual(texts(), [initial[3]]);
+
+  // If parent discovery fails, reset once and defer only the parent parts.
+  await event("evt_unconfirmed");
+  lookupUnavailable = true;
+  assert.deepEqual(await context(), [initial[1], "task"]);
+  assert.deepEqual(texts(), [initial[1]]);
+  assert.deepEqual(await context(), ["task"]);
+  const reset = ledger().last_reset;
+  assert.equal(reset.source, "compact");
+  lookupUnavailable = false;
+  assert.deepEqual(await context(), [kernel, recovery, "task"]);
+  assert.deepEqual(texts(), [kernel, recovery]);
+  assert.deepEqual(await context(), ["task"]);
+  await prompt();
+  assert.deepEqual(texts(), [initial[2]]);
+  assert.deepEqual(ledger().last_reset, reset);
 
   fs.writeFileSync(stamp, '{"kernel_mode":"replace"}');
   await event("evt_second");

@@ -79,6 +79,23 @@ case_write_needs_the_steward() {
   [ "$rc" -eq 2 ] && grep -qi "spec path" "$TMP/x641b.out" \
     || { echo "--write --steward-ratified with no spec path exited $rc and did not name the path: $(flat "$TMP/x641b.out")"; return 1; }
   [ "$(digest "$p")" = "$before" ] || { echo "a refused --write changed or added a file"; return 1; }
+  # A retry after restoring a legacy spec may land in the same second.
+  # Fix the clock so a real backup collision is deterministic.
+  python3 - "$TOOL" "$s" <<'PY' || return 1
+import runpy, sys
+from pathlib import Path
+from unittest.mock import patch
+spec = Path(sys.argv[2])
+old = spec.read_bytes()
+stamp = "20261110-123456"
+prior = spec.with_name(spec.name + ".bak-" + stamp)
+prior.write_bytes(b"earlier revision\n")
+main = runpy.run_path(sys.argv[1])["main"]
+with patch("time.strftime", return_value=stamp):
+    rc = main(["--write", "--steward-ratified", str(spec)])
+if rc != 2 or spec.read_bytes() != old or prior.read_bytes() != b"earlier revision\n":
+    sys.exit("a same-second backup collision must refuse the write and preserve both records")
+PY
 }
 
 case_write_adds_only_the_mechanical_part() {
@@ -86,6 +103,14 @@ case_write_adds_only_the_mechanical_part() {
   local p s rc baks
   need_tool || return 1
   p="$(plant x642)" || return 1
+  # Make one input CRLF with an unterminated changelog line. Text-mode
+  # comparisons alone hide a rewrite of every pre-existing line ending.
+  python3 - "$p/docs/graph/specs/SPEC-0502-refunds.md" <<'PY' || return 1
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+p.write_bytes(b"\r\n".join(p.read_bytes().splitlines()))
+PY
   for s in "$p/docs/graph/specs/SPEC-0501-orders.md" "$p/docs/graph/specs/SPEC-0502-refunds.md"; do
     cp "$s" "$TMP/x642.orig"
     python3 "$TOOL" --write --steward-ratified "$s" >"$TMP/x642.out" 2>&1 && rc=0 || rc=$?
@@ -96,26 +121,26 @@ case_write_adds_only_the_mechanical_part() {
     cmp -s "$s".bak-* "$TMP/x642.orig" || { echo "the backup of $(basename "$s") is not the spec as it was"; return 1; }
     python3 - "$TMP/x642.orig" "$s" "$ROOT/templates/knowledge-graph/spec-lint.py" <<'PY' || return 1
 import runpy, sys
-old = open(sys.argv[1], encoding="utf-8").read().splitlines()
-new = open(sys.argv[2], encoding="utf-8").read().splitlines()
+old = open(sys.argv[1], encoding="utf-8", newline="").read().splitlines(keepends=True)
+new = open(sys.argv[2], encoding="utf-8", newline="").read().splitlines(keepends=True)
 lint = runpy.run_path(sys.argv[3])
 added, i = [], 0
 for line in new:                      # the old lines, in order, with only additions between
     if i < len(old) and line == old[i]:
         i += 1
     else:
-        added.append(line)
+        added.append(line.rstrip("\r\n"))
 if i != len(old):
     sys.exit(f"a line of the spec changed or moved: {old[i]!r}")
 want = {"- **Contract form:** kinds", "- **Trust path:** no", "- **Check:** test"}
 if set(added) - want:
     sys.exit(f"lines other than the mechanical part were added: {sorted(set(added) - want)}")
-text = "\n".join(new) + "\n"
+text = "".join(new).replace("\r\n", "\n")
 secs = lint["sections"](text)
 if not lint["FORM_RE"].search(secs.get(0, "")):
     sys.exit("§0 does not read `- **Contract form:** kinds` where the engine looks for it")
 checks = lint["contract_checks"](text)
-before = lint["contract_checks"]("\n".join(old) + "\n")
+before = lint["contract_checks"]("".join(old).replace("\r\n", "\n"))
 for slug, value in checks.items():
     if before.get(slug) is not None:
         if value != before[slug]:
@@ -242,7 +267,8 @@ case_engines_are_read_around_a_write() {
   # a plant spec-lint that passes before and fails after: exit 3, spec written, backup named
   p="$(plant x651a)" || return 1; s="$p/docs/graph/specs/SPEC-0501-orders.md"
   stub_engine "$p/docs/graph/spec-lint.py" after
-  python3 "$TOOL" --write --steward-ratified "$s" >"$TMP/x651a.out" 2>&1 && rc=0 || rc=$?
+  # With a relative --root, changing into the plant must not prefix the engine path twice.
+  ( cd "$TMP" && python3 "$TOOL" --root x651a --write --steward-ratified "$s" ) >"$TMP/x651a.out" 2>&1 && rc=0 || rc=$?
   [ "$rc" -eq 3 ] || { echo "a spec-lint that fails only after the write exited $rc, want 3: $(flat "$TMP/x651a.out")"; return 1; }
   grep -Fq 'plant engine: spec-lint.py exit 0 before, exit 1 after — FAILS after this write (it passed before)' "$TMP/x651a.out" \
     && grep -q "the spec as it was is SPEC-0501-orders.md.bak-" "$TMP/x651a.out" \

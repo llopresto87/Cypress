@@ -367,6 +367,75 @@ waves_are() { [ "$(grep -E '^  wave ' <<<"$WOUT")" = "$1" ] || { echo "the wave 
 row() { ROW="$3"; collect_case "$1" eval_row "$2"; }
 eval_row() { set -e; eval "$ROW"; }
 
+case_phase_floors() {
+  set -e
+  local bad
+  # Use a real §0, leaving the fixture's §9 parser and schedule intact.
+  with_floors() {
+    local floors="$1"; shift
+    write_plan "sub:## 0. Metadata=## 0. Metadata
+$floors"
+    python3 "$SCHED" "$G/plans/grill.md" "$@"
+  }
+  local both=$'- Design readiness: from 1\n- Build sheets: from 1'
+  with_floors "$both" 'P3=prose (documentation)' 'P5=GREEN (after RED)'
+  wrun; rc 0; lacks WARN
+  for bad in 'RED, then GREEN' 'GREEN then RED' 'GREEN (done) then RED' 'RED + GREEN' 'prose and RED' 'build' 'GREEN,' ''; do
+    with_floors "$both" "P5=$bad"
+    wrun; rc 1; has_re "§9 increment 5: .*RED, GREEN or prose"
+    wrun --batches; rc 1; has_re 'spawn\(s\) for 4 increment'
+    wrun --warn; rc 0; has_re 'grill lint: WARN'
+  done
+  with_floors $'- Design readiness: from 5\n- Build sheets: from 6' P5=bad
+  write_ledger; wrun --waves; rc 1; has_re '§9 increment 5: .*bad'
+  with_floors $'- Design readiness: from 005d4\n- Build sheets: from 6' N5=5d4 P5=bad P1=build
+  wrun; rc 1; has_re '§9 increment 5d4: .*bad'; has_re 'WARN §9 increment 1: .*build'
+  # Before an older numeric floor is reached, a lettered sibling cannot
+  # be distinguished from history. A reviewed prefix settles the question.
+  local future=$'- Design readiness: from 6\n- Build sheets: from 6'
+  with_floors "$future" N5=4a
+  wrun; rc 1; has_re '§0 .*Legacy increments'
+  local history="$future"$'\n- Legacy increments: 1, 02, 3, 4'
+  with_floors "$history" P1='GREEN then RED' N5=4a P5=build
+  wrun; rc 1; has_re 'WARN §9 increment 1: .*GREEN then RED'; has_re '§9 increment 4a: .*build.*Split mixed'
+  with_floors "$history" P1='GREEN then RED' N5=4a P5='GREEN (done)'
+  wrun; rc 0; has_re 'WARN §9 increment 1: .*GREEN then RED'
+  for bad in '1, 01' '1, 9a' '1-' $'1\n- Legacy increments: 2'; do
+    with_floors "$future"$'\n- Legacy increments: '"$bad"
+    wrun; rc 1; has_re '§0 Legacy increments'
+  done
+  # A ledger anchor followed by an inline sibling uses physical order.
+  with_floors $'- Design readiness: from 4\n- Build sheets: from 4' P1=build N5=3b P5=build
+  python3 - "$G/plans" <<'PY'
+from pathlib import Path
+import sys
+plans = Path(sys.argv[1])
+p = plans / 'grill.md'
+a, b = p.read_text().split('### Increment 4')
+row, tail = b.split('### Increment 3b')
+(plans / 'grill').mkdir()
+(plans / 'grill/four.md').write_text('### Increment 4' + row)
+p.write_text(a + '| 4 | grill/four.md |\n\n### Increment 3b' + tail)
+PY
+  wrun --list; rc 1; has_re 'WARN §9 increment 1: .*build'; has_re '§9 increment 3b: .*build.*Split mixed'
+  lacks 'listed after it'
+  with_floors '- Build sheets: from 5'
+  wrun; rc 1; has_re 'Build sheets require Design readiness'
+  with_floors $'- Design readiness: from 5d4\n- Build sheets: from 5d3'
+  wrun; rc 1; has_re 'Build sheets require Design readiness'
+  with_floors '- Design readiness: from 5d10' N5=5d4 P5=bad
+  wrun; rc 0; has_re 'WARN §9 increment 5d4: .*bad'
+  with_floors $'<!-- - Build sheets: from 1 -->\n~~~\n- Design readiness: from 1\n~~~' P1=build
+  wrun --waves; rc 0; count 1 'WARN §9 increment 1: .*build'
+  wrun; rc 0; lacks WARN  # X646 preserves the pre-floor report without --waves
+  for bad in 'Build sheets: from 0' 'Design readiness: from later' 'Build sheets: from 1, 2'; do
+    with_floors "- $bad"; wrun; rc 1; has_re '§0 .*from N'
+  done
+  with_floors "$both"$'\n- Design readiness: from 9'
+  wrun; rc 1; has_re '§0 Design readiness.*once'
+}
+collect_case G-phase case_phase_floors 'invalid phases fail from either floor and warn in earlier history'
+
 case_waves_levels_scheduled_plan() {
   # X361 GRILL_WAVES_LEVELS_FROM_DEPENDS_ON, holds STALE_SCHEDULE; rows X362-X364
   row X361 'GRILL_WAVES_LEVELS_FROM_DEPENDS_ON: the header says static; five wave lines in wave-then-document order' \
@@ -409,6 +478,13 @@ case_waves_overlap_brace_pair() {
     'sched "F3=\`tests/*.py\`"; wrun --waves; has_re "$OVERLAP_1_3"; rc 0'
   row X368 'a bare name warns with the slashed path; the exit does not change' \
     'sched "F3=\`test_forms.py\`"; wrun; prc=$WRC; wrun --waves; has_re "$OVERLAP_1_3"; rc "$prc"; rc 0'
+  row X368-root 'quoted root files collide without a slashed peer of the same type' \
+    'for other in src/log.txt src/log.qux; do
+       sched "F1=\`./retry.qux:12\`" "F3=\`retry.qux\`" "F5=$other"
+       wrun --waves; rc 0; has_re "increments 1 and 3 may run together and both name retry\.qux"
+     done'
+  row X368-legacy 'a plain basename still matches a slashed file' \
+    'sched F3=test_forms.py; wrun --waves; rc 0; has_re "$OVERLAP_1_3"'
   row X369 'prose words, §6, resolve() and a dotted key are not paths' \
     'sched "F1=\`tests/test_forms.py\` (the forms.submit key; see §6 and resolve())" \
            "F3=\`docs/forms.md\` (the forms.submit key; see §6 and resolve())"
@@ -425,6 +501,13 @@ case_waves_not_computed_forward_dependency() {
   row X374 'the same for a dependency on a missing increment' \
     'sched "D1=increment 9"; wrun --waves; has_re "$NOT_COMPUTED"; waves_are ""
      has_re "increment 9, which does not exist"; rc 1'
+  row G-serial 'the final dependency after a serial comma is checked and scheduled' \
+    'sched "D5=increments 1, 2, and 04"; wrun --waves; rc 0
+     has "  wave 3: increment 5 (GREEN) Store submissions <- 1, 2, 4"
+     sched "D5=increments 1, 2, and 04a2"; wrun --waves --batches; rc 1
+     has_re "increment 4a2, which does not exist"; has_re "$NOT_COMPUTED"; has_re "^batches: not computed"; waves_are ""'
+  row G-blank 'a blank dependency field cannot be scheduled as an explicit root' \
+    'sched D5=""; wrun --waves --batches; rc 1; has_re "$NOT_COMPUTED"; has_re "^batches: not computed"; waves_are ""'
   row X376 'a non-dependency defect leaves the wave lines; exit 1' \
     'sched C1=SPEC-0001/REJECT_EVERYTHING C2=SPEC-0001/REJECT_EVERYTHING; wrun --waves
      waves_are "$WAVES_5"; lacks "^waves: not computed"; rc 1'
@@ -501,8 +584,43 @@ case_seed_ledger_lints_in_place() {  # G3a
 }
 case_seed_ledger_orphan_leaf() {  # G3b
   set -e; seedfx
-  cp "$SEEDFX/docs/plans/round/increment-01-a.md" "$SEEDFX/docs/plans/round/increment-09-stray.md"
+  local ledger="$SEEDFX/docs/plans/round"
+  cp "$ledger/increment-01-a.md" "$ledger/increment-09-stray.md"
+  mkdir "$ledger/notes"
+  cp "$ledger/increment-01-a.md" "$ledger/notes/"
   seedlint; rc 1; has_re 'increment-09-stray\.md is not indexed'
+  has_re 'plans/round/notes/increment-01-a\.md is not indexed'
+}
+case_ledger_row_targets() {
+  set -e
+  sched; write_ledger
+  local index="$G/plans/grill.md"
+  cp "$index" "$index.orig"
+  # A missed middle row need not leave an orphan or a missing contract.
+  awk '/^\| 2 / {print "| 1a2 | Another increment | planned | — |"} 1' "$index.orig" > "$index"
+  wrun --waves; rc 1; has_re 'increment 1a2 .*no ledger target'; has_re "$NOT_COMPUTED"
+  # The first link is valid. Choosing it silently would bless a competing one.
+  sed '/^| 5 /s@.md`@.md` or `grill/other.md`@' "$index.orig" > "$index"
+  wrun --batches; rc 1; has_re 'increment 5 .*multiple ledger targets'; has_re '^batches: not computed'
+  sed '/^| 5 /s@.md`@.md.bak`@' "$index.orig" > "$index"
+  wrun; rc 1; has_re 'increment 5 .*no ledger target'
+  # A numeric table outside the index is still ordinary plan text.
+  awk '/^## 10\./ {print "| # | Cost |\n|---|---|\n| 3 | small |\n"} 1' "$index.orig" > "$index"
+  wrun; rc 0
+  # A progress table in §9 repeats increments the plan already reads in full.
+  awk '/^## 10\./ {print "| # | Increment | Status |\n|---|---|---|\n| 2 | a | done |\n"} 1' "$index.orig" > "$index"
+  wrun --waves; rc 0; lacks 'no ledger target'
+}
+case_plan_arguments() {
+  set -e
+  write_plan
+  wrun --plan "$G/plans/typo.md"; rc 1; has_re 'typo.md'; lacks 'SKIP|Traceback'
+  wrun --specs; rc 2; has_re 'error: .*--specs'; lacks 'Traceback'
+  wrun --decisions "$G/plans/grill.md"; rc 1; has_re 'is not a directory'
+  wrun --plan --waves; rc 2; has_re 'error: .*--plan'; lacks 'Traceback'
+  wrun --plan "$G/plans/grill.md" --plan "$G/plans/chosen.md"; rc 2; has_re 'error: .*--plan'
+  mv "$G/plans/grill.md" "$G/plans/chosen.md"
+  wrun --plan="$G/plans/chosen.md" --list; rc 0; has_re 'grill lint: PASS .*chosen.md'
 }
 case_seed_ledger_row_outside_refused() {  # G3c: the path still ends round/<file>.md
   set -e; seedfx
@@ -525,6 +643,10 @@ case_seed_ledger_contract_from_specs_flag() {
 case_seed_ledger_decision_from_decisions_flag() {  # G3e
   set -e; seedfx; rm -rf "$G/decisions"
   seedlint; lacks 'ADR-0007 is named by the plan but is not filed'; rc 0
+  echo 'See other:ADR-0199 for the decision.' >> "$SEEDFX/docs/plans/round/increment-01-a.md"
+  seedlint; rc 0; count 1 'other:ADR-0199'
+  echo 'See ADR-0199 for the decision.' >> "$SEEDFX/docs/plans/round/increment-01-a.md"
+  seedlint; rc 1; has_re 'ADR-0199 is named by the plan but is not filed'
 }
 case_plant_layout_unchanged() {
   # G3f (guard): the plant ledger form lints exactly as the inline form does.
@@ -550,6 +672,8 @@ case_external_decision_reported() {
 
 collect_case G3a case_seed_ledger_lints_in_place 'a seed plan and its ledger lint in place'
 collect_case G3b case_seed_ledger_orphan_leaf 'an unindexed leaf is an orphan'
+collect_case G-target case_ledger_row_targets 'a ledger row needs one target, unrelated numeric tables need none'
+collect_case G-cli case_plan_arguments 'an explicit plan cannot silently skip or select a different plan'
 collect_case G3c case_seed_ledger_row_outside_refused 'a row outside the ledger is refused'
 collect_case G3d case_seed_ledger_contract_from_specs_flag 'contracts resolve from --specs'
 collect_case G3e case_seed_ledger_decision_from_decisions_flag 'decisions resolve from --decisions'

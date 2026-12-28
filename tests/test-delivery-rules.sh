@@ -112,6 +112,11 @@ grep -q "of reviewer carries the retired sentence 'is written only when a failin
   || fail "X910 FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT: role or sentence not named ($out)"
 ! grep -q "of tester\|of architect" <<<"$out" \
   || fail "X910 FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT: a clean role was named ($out)"
+# A second projection with the same callable name still owes both rules.
+restore "$T/agents-forbidden/tester.md"
+out="$("$PY" "$ROOT/tools/delivery_rules.py" "$T/agents-forbidden" 2>&1)" && fail "second projection passed"
+grep -q "of tester carries the retired sentence" <<<"$out" &&
+  grep -q "of tester lacks rule" <<<"$out" || fail "second tester hidden by 04-tester.md ($out)"
 save "$T/plant/.claude/agents/03-reviewer.md"; restore "$T/plant/.claude/agents/03-reviewer.md"
 out="$(cd "$T/plant" && bash "$ROOT/install.sh" claude-code --check 2>&1)" \
   && fail "X910 FORBIDDEN_SENTENCE_IS_IN_NO_COMPOSED_PROMPT: claude-code --check passed a retired sentence"
@@ -158,6 +163,15 @@ body = "Preamble.\n\n## One (`a.one`)\n\nfirst\n\n## Two (`a.two`)\n\nsecond\n"
 home = {"n.x": body}
 out = sections({"always_loads": ["n.x#a.two"]}, "t.md", home)[0]
 assert "second" in out and "first" not in out and "Preamble" not in out, out
+# The example belongs to One. Its heading neither ends One nor selects Two.
+example = "```markdown\n## 2. Sample (`a.two`)\nexample\n```\nafter"
+home["n.x"] = body.replace("first", example).replace("## Two", "## 2. Two")
+one = sections({"always_loads": ["n.x#a.one"]}, "t.md", home)[0]
+assert example in one and "second" not in one, one
+for selector in ("a.two", "2", "2,a.two"):
+    two = sections({"always_loads": ["n.x#" + selector]}, "t.md", home)[0]
+    assert two.count("second") == 1 and "example" not in two, two
+    assert ("Preamble" in two) == (selector != "a.two"), two
 try:
     sections({"always_loads": ["n.x#a.nope"]}, "t.md", home)
 except ComposeError as e:

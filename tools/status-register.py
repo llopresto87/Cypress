@@ -99,6 +99,7 @@ COMPANION = {
     "standing": "ends_when",
 }
 OWNER_STATUSES = frozenset({"open", "hotfix", "deferred"})
+LIFECYCLE_FIELDS = {"status", "status_date", "owner", "status_note", *COMPANION.values()}
 # The order statuses are reported in (--summary counts, and the tie-break
 # inside one status_date): attention first, then the lifecycle's rest.
 STATUS_ORDER = ("hotfix", "open", "deferred", "standing", "proposed", "draft",
@@ -136,6 +137,7 @@ class Item:
     kind: str | None
     kind_source: str | None          # "frontmatter" | "directory" | None
     body_statuses: list = field(default_factory=list)  # [(line, value)]
+    duplicates: list = field(default_factory=list)  # [(key, line, previous line)]
 
     @property
     def status(self):
@@ -200,7 +202,7 @@ def _scalar(v: str):
     return v
 
 
-def parse_frontmatter(text: str):
+def parse_frontmatter(text: str, *, duplicates=None):
     """The YAML subset the node contract permits (`key: scalar`, and
     `key:` followed by `  - item` lines), the way graph-lint reads it —
     but tolerant: a line that fits neither shape is skipped rather than
@@ -228,6 +230,8 @@ def parse_frontmatter(text: str):
             continue
         key, _, value = line.partition(":")
         key, value = key.strip(), value.strip()
+        if duplicates is not None and key in lines and key in LIFECYCLE_FIELDS:
+            duplicates.append((key, lineno, lines[key]))
         lines[key] = lineno
         if value:
             meta[key] = _scalar(value)
@@ -376,13 +380,14 @@ def scan(paths, relative_to=None, unreadable=None, skip_fixtures=False):
             if unreadable is not None:
                 unreadable.append((rel, str(e)))
             continue
-        parsed = parse_frontmatter(text)
+        duplicates = []
+        parsed = parse_frontmatter(text, duplicates=duplicates)
         if parsed is None:
             continue
         meta, lines, body, first = parsed
         kind, source = infer_kind(meta, f)
         items.append(Item(rel, meta, lines, kind, source,
-                          _body_statuses(body, first)))
+                          _body_statuses(body, first), duplicates))
     return items
 
 
@@ -405,6 +410,12 @@ def lint(items, strict_unknown=False):
         findings.append(Finding(item.path, line, rule, msg))
 
     for it in items:
+        # Keep last-value query compatibility but never certify a record
+        # where a later declaration hides the original lifecycle field.
+        if "status" in it.meta:
+            for key, line, previous in it.duplicates:
+                add(it, line, "duplicate-field",
+                    f"duplicate `{key}` in frontmatter (previously on line {previous})")
         status = it.status
         if status is None:
             if strict_unknown and it.kind in STATUS_KINDS:

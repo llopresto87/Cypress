@@ -298,20 +298,38 @@ A filename in a summary may be all that remains of an earlier read.
 
 The main session uses `.claude/compact-hook.py` for manual and automatic compaction.
 
-1. Successful `Read` and `Skill` calls and project `InstructionsLoaded` events
-   supply recent Markdown paths. A router suggestion alone contributes nothing.
-   The hook ignores identified children and other named roles.
+1. Successful `Read` and `Skill` calls, supported local `Bash` reads and
+   project `InstructionsLoaded` events supply recent Markdown paths.
+   The hook ignores router suggestions, identified children and other named roles.
 2. `PreCompact` asks the summarizer to keep the request, limits, decisions,
    active protocol, unresolved questions, plan, worker IDs and revision-bound
-   evidence. Include any extra files read in the shell in your handoff.
+   evidence. Include the active brief and any extra shell reads in your handoff.
 3. `SessionStart` with `source=compact` checks the current orchestrator
    composition against the selected output style. It names the charter and
    ordered entries with section selectors and gives the local adaptation
    priority. It reads current rules, methods, protocols and skills from disk
    and includes whole files that fit. It lists remaining references for
    explicit reads. Other documents such as plans are references only.
-   Recheck scope before using any rule. Read missing applicable instructions
-   and reconcile the plan, holds and evidence before proceeding.
+   The hook compares current file contents with the revisions observed in
+   the session. Reconcile changes with the approved plan, brief and evidence.
+   Recheck scope before using any rule. Pause affected work if a required
+   source is unavailable.
+
+The Bash observer recognizes literal file operands of `cat`, `nl`, `head`,
+`tail`, numeric `sed -n` print ranges and simple `rg` or `grep` searches.
+It handles multiple files, quoted paths, a literal `cd … &&` and simple
+pipelines such as `nl -ba docs/graph/plans/grill.md | sed -n '1,20p'`.
+It skips reported failures, background jobs, substitutions, redirections
+and commands it cannot parse safely. A search or slice can supply a path
+without showing the whole file. Keep unsupported reads in the handoff.
+
+At recovery the most recently observed plan (`grill.md` or `plan.md`) and
+brief (`brief.md` or a file under `briefs/`) can supply additional paths.
+For example, a line such as `Required reads: docs/graph/specs/feature.md`
+can name comma-separated project-relative sources. The hook checks these
+paths against disk and lists their current revisions separately. It never
+promotes them to read history or imports their text. Confirm which plan,
+brief and sources apply before using them.
 
 The hook stays below the [host output cap](https://code.claude.com/docs/en/hooks#hook-output).
 If the role is missing from context, reopen `.claude/output-styles/orchestrator.md`.
@@ -320,17 +338,19 @@ If composition fails, pause and diagnose it with `--inspect`. After fixing the
 source, recompose and restart. A hook cannot verify what a model retained.
 
 The private `.cypress/session/compact.<id>.reads` file holds up to 32 recent
-relative paths, the session identifier and an overflow flag. It reserves
-space for instructions when ordinary reads would drive them out. It stores
-no bodies, prompts or transcripts. The record survives repeated compaction,
+relative paths, content hashes for files up to 1 MiB, the session identifier
+and an overflow flag. It reserves space for instructions, the latest plan
+and brief. It stores no commands, tool output, bodies, prompts or transcripts.
+The record survives repeated compaction,
 expires after 12 idle hours and clears on `/clear` for that ID. A missing,
 expired or incomplete history calls for reconstruction from the current task.
-Shell reads, external files, unobserved loads and child sessions can be absent.
+Files outside the project, unobserved loads and child sessions can be absent.
 For workers follow `method.delegation-briefs` after their own compaction.
 
 For an existing plant use the seed's graft procedure. If the project keeps
 edited settings, merge the new hook entries from the seed's Claude settings,
-preserving local hooks. Run `install.sh claude-code --check --project-dir <plant>`
+including `Read|Skill|Bash` for the recovery hook on `PostToolUse`. Preserve
+local hooks. Run `install.sh claude-code --check --project-dir <plant>`
 from the seed and start a fresh session. The check runs a synthetic compact
 without a session ID and checks wiring. It makes no live model request.
 

@@ -325,7 +325,8 @@ Retired 2026-10-05 (consolidation, `test-first.proportionate-checks`): no named 
   --json` reports the line verbatim under `lines` as `Tokens`
 - **And:** each count of the shape is a whole number or `not recorded`, never
   an estimate, and the line names how many of the entry's spawns the token
-  ledger recorded
+  ledger recorded. A recorded count above the number of spawns or known
+  cache buckets exceeding the reported total is `METRICS_TOKENS_UNREADABLE`.
 
 ### Contract: METRICS_TEST_COUNTS_MAY_BE_ABSENT
 - **Given:** the shipped deliver node, whose template carries, among its count lines, four
@@ -1250,3 +1251,5 @@ its survivor, or records a coverage loss:
 - 2026-11-30 — the seed suite's evidence-first shrink (owner-confirmed): METRICS_OPTIONAL_LINE_MAY_BE_ABSENT's
   "no Tokens line passes" arm is X620's identical run (X504's duplicate removed); the three
   `--labels` runs share one. No contract changed.
+- 2026-12-26 — X504 also checks that the coverage count cannot exceed the number of spawns.
+- 2026-12-26. Check known cache writes against the total.

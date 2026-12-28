@@ -298,21 +298,37 @@ def node_bodies(graph):
     return home
 
 
+def _section_chunks(body):
+    """Yield the preamble, then each section. Headings in fenced examples are text."""
+    chunk, fence = [], ""
+    for line in body.strip("\n").splitlines(keepends=True):
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not line[marker.end():].strip():
+                fence = ""
+        elif marker:
+            if marker[1][0] != "`" or "`" not in line[marker.end():]:
+                fence = marker[1]
+        elif line.startswith("## "):
+            yield "".join(chunk)
+            chunk = []
+        chunk.append(line)
+    yield "".join(chunk)
+
+
 def composed(body, wanted):
-    """A node body as a role composes it: the text before its first `## `
-    section, then each section except `## Neighbours` and one whose next line
-    is `<!-- reference-only -->`; with `wanted`, only the `## <n>.` sections
-    it names; a selector is a section number or the slug a heading
-    carries in backticks (`## Title (`rule.slug`)`). Returns (text, the wanted numbers no section carries)."""
-    chunks = re.split(r"(?m)^(?=## )", body.strip("\n"))
-    pre = [] if chunks[0].startswith("## ") else [chunks.pop(0)]
+    """Compose the preamble and selected sections, trimming reference lists.
+    A heading can carry both a number and a backticked slug. Either selects
+    the section once. Return the text and any selectors with no such heading."""
+    chunks = _section_chunks(body)
+    pre = [next(chunks)]
     keep, seen = [], set()
     for c in chunks:
-        num = re.match(r"## (\d+)\.", c)
-        slug = re.match(r"## .*\(`([\w.-]+)`\)\s*$", c.split("\n")[0])
-        key = num.group(1) if num else (slug.group(1) if slug else None)
-        seen.add(key)
         lines = c.split("\n")
+        num = re.match(r"## (\d+)\.", lines[0])
+        slug = re.search(r"\(`([\w.-]+)`\)\s*$", lines[0])
+        keys = {m[1] for m in (num, slug) if m}
+        seen.update(keys)
         if lines[0].strip() == "## Neighbours" or (len(lines) > 1 and lines[1].strip() == "<!-- reference-only -->"):
             # the heading and its list go; text after the list (a plant's own line) stays
             n = 1
@@ -323,7 +339,7 @@ def composed(body, wanted):
             if rest.strip():
                 keep.append("\n" + rest)
             continue
-        if wanted and key not in wanted:
+        if wanted and keys.isdisjoint(wanted):
             continue
         keep.append(c)
     if wanted and not any(w.isdigit() for w in wanted):
@@ -392,7 +408,10 @@ def _charters(graph):
             meta, body = parse(text, name)
         except FrontmatterError:
             continue
-        out.append((name, text, meta, body))
+        # A misplaced candidate is diagnosed by load_adaptations. Its name
+        # must not make a real charter ambiguous before validation runs.
+        if not is_adaptation_candidate(meta):
+            out.append((name, text, meta, body))
     return out
 
 

@@ -106,19 +106,18 @@ case_recover() {
     load_files "$T"
     load_cond "$TC"
     [[ ${#FILES[@]} -gt 100 ]] || fail "discovered only ${#FILES[@]} placed files — discovery is broken"
-    # M7: mark every placed file at head AND tail (a truncated backup keeps
-    # one end), then re-run once. Symlinks and installer state are skipped.
-    # One interpreter does the per-file I/O; the classification stays here.
+    # Keep one digest per original, including edits between the markers.
+    # A truncated backup, two halves or a missing destination must fail.
     SENTINEL='CYPRESS-PLANT-SENTINEL-DO-NOT-LOSE'
-    local marked dir rel tag name
+    local marked dir rel tag name bodies="$WORK/m7-bodies.json"
     marked="$(sweep_set "$T" "$TC" | while IFS=$'\t' read -r dir rel; do
                   [[ -L "$dir/$rel" ]] && continue
                   is_installer_state "$rel" && continue
                   printf '%s\t%s\n' "$dir" "$rel"
               done | python3 -c '
-import os, sys
+import hashlib, json, os, sys
 s = sys.argv[1].encode()
-n = 0
+expected = {}
 for line in sys.stdin.read().splitlines():
     path = os.path.join(*line.split("\t"))
     with open(path, "rb") as f:
@@ -127,7 +126,6 @@ for line in sys.stdin.read().splitlines():
         if path.endswith("/.codex/hooks.json"):
             # Parsed before any write. Change both outermost managed groups
             # while preserving a valid config for the merge.
-            import json
             data = json.loads(body)
             groups = list(data["hooks"].values())
             for group in (groups[0], groups[-1]):
@@ -136,8 +134,11 @@ for line in sys.stdin.read().splitlines():
         else:
             f.write(b"# " + s + b"\n" + body + b"\n# " + s + b"\n")
     os.replace(path + ".marked", path)
-    n += 1
-print(n)' "$SENTINEL")" || fail "M7: marking the placed files failed"
+    with open(path, "rb") as f:
+        expected[line] = hashlib.file_digest(f, "sha256").hexdigest()
+with open(sys.argv[2], "w") as f:
+    json.dump(expected, f)
+print(len(expected))' "$SENTINEL" "$bodies")" || fail "M7: marking the placed files failed"
     [[ "$marked" -gt 100 ]] || fail "marked only $marked files — the sweep is not covering the install"
 
     "$ROOT/install.sh" $EVERY_HOST --project-dir "$T" --copy --legal-corpus yes >"$WORK/m7-rerun.log" 2>&1 \
@@ -145,30 +146,27 @@ print(n)' "$SENTINEL")" || fail "M7: marking the placed files failed"
     "$ROOT/install.sh" github-copilot --project-dir "$TC" --copy >"$WORK/m7-rerun-copilot.log" 2>&1 \
         || { tail -25 "$WORK/m7-rerun-copilot.log" >&2; fail "github-copilot re-run over a customized plant did not succeed"; }
 
-    # Per non-link file: INTACT (the edit survived), NOBAK (no .bak-*), or WEAK
-    # (the backups do not carry both sentinels between them).
+    # Use the original set even when a destination disappeared or became a link.
     local lost=() unmaintained=() unrecoverable=() verdicts
-    verdicts="$(sweep_set "$T" "$TC" | while IFS=$'\t' read -r dir rel; do
-                    [[ -L "$dir/$rel" ]] || printf '%s\t%s\n' "$dir" "$rel"
-                done | python3 -c '
-import glob, os, sys
-s = sys.argv[1].encode()
-def lines_with(path):
-    try:
-        with open(path, "rb") as f:
-            return sum(1 for line in f.read().split(b"\n") if s in line)
-    except OSError:
-        return 0
-for line in sys.stdin.read().splitlines():
+    verdicts="$(python3 -c '
+import glob, hashlib, json, os, sys
+def same(path, digest):
+    if os.path.islink(path) or not os.path.isfile(path):
+        return False
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest() == digest
+with open(sys.argv[1]) as f:
+    expected = json.load(f)
+for line, digest in expected.items():
     path = os.path.join(*line.split("\t"))
-    if lines_with(path):
+    if same(path, digest):
         print("INTACT\t" + line)
         continue
     baks = glob.glob(glob.escape(path) + ".bak-*")
     if not baks:
         print("NOBAK\t" + line)
-    elif sum(lines_with(b) for b in baks) < 2:
-        print("WEAK\t" + line)' "$SENTINEL")" || fail "M7: reading the re-run's result failed"
+    elif not any(same(b, digest) for b in baks):
+        print("WEAK\t" + line)' "$bodies")" || fail "M7: reading the re-run's result failed"
     while IFS=$'\t' read -r tag dir rel; do
         name="$rel"; [[ "$dir" == "$TC" ]] && name="$rel (github-copilot alone)"
         if [[ "$tag" == INTACT ]]; then
@@ -179,13 +177,13 @@ for line in sys.stdin.read().splitlines():
         is_installer_state "$rel" && continue
         case "$tag" in
             NOBAK) lost+=("$name") ;;
-            WEAK)  unrecoverable+=("$name") ;;   # a backup must keep BOTH sentinels
+            WEAK)  unrecoverable+=("$name") ;;
         esac
     done <<<"$verdicts"
     if [[ ${#unrecoverable[@]} -gt 0 ]]; then
         echo "M7 VIOLATED — ${#unrecoverable[@]} destination(s) have a .bak-* that does NOT carry the body it replaced:" >&2
         printf '  %s\n' "${unrecoverable[@]}" >&2
-        fail "a backup must carry the previous body, not merely exist"
+        fail "M7 BACKUP_BEFORE_REPLACE: backup is missing part of the previous body"
     fi
     if [[ ${#unmaintained[@]} -gt 0 ]]; then
         echo "M1 VIOLATED — ${#unmaintained[@]} seed-owned destination(s) kept a plant edit through a re-install:" >&2
@@ -195,7 +193,7 @@ for line in sys.stdin.read().splitlines():
     if [[ ${#lost[@]} -gt 0 ]]; then
         echo "M7 VIOLATED — ${#lost[@]} destination(s) replaced a plant edit with NO recoverable backup:" >&2
         printf '  %s\n' "${lost[@]}" >&2
-        fail "every installer destination must be recoverable (one canonical writer)"
+        fail "M7 BACKUP_BEFORE_REPLACE: replaced a marked file without a backup"
     fi
 
     # M8 on the same trees: every seed-owned destination now carries a plant
@@ -319,14 +317,14 @@ for line in sys.stdin.read().splitlines():
     if ! diff -q "$WORK/victims.before" "$WORK/victims.after" >/dev/null; then
         echo "M2 VIOLATED — the referents outside the target are not byte-identical after the install:" >&2
         diff "$WORK/victims.before" "$WORK/victims.after" >&2 || true
-        fail "an install must not modify any file outside --project-dir"
+        fail "M2 SYMLINK_IS_REPLACED_NOT_FOLLOWED: install changed a referent outside --project-dir"
     fi
     [[ $(wc -l < "$WORK/victims.before") -eq $total ]] \
         || fail "M2: digested $(wc -l < "$WORK/victims.before") referents for $total destinations — the sweep is not covering the attack"
     if [[ ${#clobbered[@]} -gt 0 ]]; then
         echo "M2 VIOLATED — ${#clobbered[@]} destination(s) were written THROUGH a symlink:" >&2
         printf '  %s\n' "${clobbered[@]}" >&2
-        fail "a destination symlink must be replaced as a link object, never followed"
+        fail "M2 SYMLINK_IS_REPLACED_NOT_FOLLOWED: a referent lost its sentinel"
     fi
 
     # Coverage: each destination was refused, replaced, or is add-if-missing.
@@ -344,7 +342,7 @@ for line in sys.stdin.read().splitlines():
     if [[ ${#skipped[@]} -gt 0 ]]; then
         echo "M2 VIOLATED — ${#skipped[@]} destination(s) still hold the attacker's symlink and are not add-if-missing:" >&2
         printf '  %s\n' "${skipped[@]}" >&2
-        fail "M2 must exercise every destination it reports on"
+        fail "M2 SYMLINK_IS_REPLACED_NOT_FOLLOWED: a managed destination still links outside the target"
     fi
     # A floor on the set actually tested; a fall is a coverage regression.
     [[ $replaced -ge 300 ]] || fail "M2 exercised only $replaced destinations of $total (floor 300, ${#refused[@]} refused)"
@@ -367,10 +365,10 @@ case_m4() {
         || fail "M4: --force install failed"
     for victim in .claude/settings.json CLAUDE.md AGENTS.md; do
         compgen -G "$F/$victim.bak-*" >/dev/null \
-            || fail "M4 VIOLATED: --force replaced $victim with no backup"
+            || fail "M4 FORCE_SUPPRESSES_WARNING_NOT_BACKUP: --force replaced $victim with no backup"
     done
     ! grep -q "backed up existing" <<<"$out" \
-        || fail "M4: --force still announced a backup: $(grep 'backed up existing' <<<"$out" | head -3)"
+        || fail "M4 FORCE_SUPPRESSES_WARNING_NOT_BACKUP: --force still announced a backup: $(grep 'backed up existing' <<<"$out" | head -3)"
     grep -q 'OVERWRITTEN' <<<"$out" \
         || fail "M4: kernel fast-forward discarded a customized body without announcing it"
     grep -q 'deviation' <<<"$out" \
@@ -379,7 +377,7 @@ case_m4() {
     printf '\n# edit\n' >> "$G/.claude/settings.json"
     out="$("$ROOT/install.sh" claude-code --project-dir "$G" --copy 2>&1 >/dev/null || true)"
     grep -q "backed up existing" <<<"$out" \
-        || fail "M4: without --force the backup must be announced, and was not"
+        || fail "M4 FORCE_SUPPRESSES_WARNING_NOT_BACKUP: missing backup warning without --force"
 }
 
 # M10: no write escapes PROJECT_DIR. Asserts SPEC-0001 §5's Security NFR and

@@ -806,6 +806,12 @@ def load_record(plant):
         die(f"{RECORD_REL} is not valid JSON: {e}")
     if not isinstance(rec, dict):
         die(f"{RECORD_REL} must hold a JSON object")
+    # Plan and lint both index named rows by name. Validate before either
+    # can silently select the last answer and planning writes it back.
+    for key, label in (("collections", "collection"), ("agents", "agent"),
+                       ("experts", "expert"), ("inventory", "inventory"),
+                       ("needs", "need")):
+        rows(rec, key, label)
     return rec
 
 
@@ -846,14 +852,24 @@ def plant_projections(plant):
     Returns None when the stamp records none, which is a different answer from
     "this plant has no harnesses" and is reported as such rather than passing
     every projection check by default."""
-    raw = _stamp(plant).get("agent_projections")
-    if not isinstance(raw, list):
+    stamp = _stamp(plant)
+    raw = stamp.get("agent_projections")
+    if not isinstance(raw, list) or not raw:
         return None
     out = []
     for entry in raw:
-        if isinstance(entry, dict) and str(entry.get("path") or "").strip():
-            out.append((str(entry.get("tool") or "a harness"),
-                        str(entry["path"]), bool(entry.get("verbatim"))))
+        if not isinstance(entry, dict):
+            return None
+        tool, path, verbatim = (entry.get(k) for k in ("tool", "path", "verbatim"))
+        if (not isinstance(tool, str) or not tool.strip() or not isinstance(verbatim, bool)
+                or not isinstance(path, str) or "{name}" not in path
+                or Path(path).is_absolute() or ".." in Path(path).parts):
+            return None
+        out.append((tool, path, verbatim))
+    # A partial stamp must not silently exempt a recorded host.
+    tools = stamp.get("tools")
+    if isinstance(tools, str) and set(tools.split()) - {tool for tool, _, _ in out}:
+        return None
     return out
 
 
@@ -1708,10 +1724,8 @@ def lint_experts(plant, seed, rec, templates, findings):
             named.setdefault(nm, item.get("name") or item.get("slug") or "an item")
     if on_disk and projections is None:
         findings.append(Finding("STALE", STAMP_REL,
-                                "records no `agent_projections`, so nothing "
-                                "says where this plant's roster has to be "
-                                "spawnable from and every expert would pass "
-                                "the registration check by default — re-run "
+                                "needs a usable `agent_projections` entry for "
+                                "each installed host to verify expert registration — re-run "
                                 "the installer for each adapter this plant "
                                 "uses, then re-audit"))
     for name in sorted(set(on_disk) | set(named)):
@@ -1831,7 +1845,9 @@ def lint_experts(plant, seed, rec, templates, findings):
             projected = pattern.replace("{name}", key)
             proj = plant / projected
             if Path(projected).is_absolute() or ".." in Path(projected).parts:
-                continue          # a stamp is plant-written; never follow it out
+                findings.append(Finding("STALE", STAMP_REL,
+                                        f"invalid {tool} projection for {name}: {projected}"))
+                continue
             if not proj.is_file():
                 findings.append(Finding("UNGROWN", label,
                                         f"{projected} — authored into the "
@@ -2277,16 +2293,25 @@ def lint_disclosure(plant, rec, findings):
 
 
 def rows(rec, key, label):
-    """The record's four arrays, validated once so every reader below can
-    assume shape. Hand-written JSON gets a null array or a bare string where an
-    object belongs; that is a mistake to name, not to crash on."""
-    val = rec.get(key) or []
+    """Validate identities before building lookup tables. Inventory can
+    legitimately repeat a name for multiple versions of one dependency."""
+    val = rec.get(key, [])
     if not isinstance(val, list):
         die(f"{RECORD_REL}: {key!r} must be a list of {label} rows")
+    seen = {}
     for i, row in enumerate(val):
         if not isinstance(row, dict):
             die(f"{RECORD_REL}: {key}[{i}] must be an object, not "
                 f"{type(row).__name__}")
+        if key == "inventory":
+            continue
+        name = row.get("name")
+        if not isinstance(name, str) or not name.strip():
+            die(f"{RECORD_REL}: {key}[{i}] needs a non-empty name")
+        if name in seen:
+            die(f"{RECORD_REL}: duplicate {key} name {name!r} at rows "
+                f"{seen[name]} and {i}. Reconcile both answers before re-planning")
+        seen[name] = i
     return val
 
 
@@ -2342,10 +2367,6 @@ def do_lint(plant, seed, opt):
         findings.append(Finding("STALE", RECORD_REL,
                                 f"the plant is stamped at seed {stamped} but "
                                 f"the record was planned against {has}"))
-
-    for key, label in (("collections", "collection"), ("agents", "agent"),
-                       ("experts", "expert"), ("inventory", "inventory")):
-        rows(rec, key, label)
 
     templates = template_bytes(seed)
     if opt.get("agents"):

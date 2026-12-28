@@ -1,25 +1,20 @@
-## 14.0.0 — independent tests and safer upgrades (2026-12-22)
+## 14.1.7 — stop blocking finished work (2026-12-28)
 
-When a change needs a new test, the tester writes it and shows how it fails. The implementer then changes the code and runs the relevant checks. An independent reviewer gives a verdict on each change, even when reviewing a batch. The full suite still runs once per integrated batch.
+A review of the changes since 14.0.0 found places where finished work could not be accepted, and one guard that had weakened. These are fixed.
 
-### What changes in your project
+- The shell guard again checks `bash -c`, `sh -c` and `eval` commands behind wrappers such as `flock`, `watch` and `xargs`.
+- A replaced review no longer blocks delivery. Repeated spawn rows from older logs count once. A real ID collision can be cleared with `brief.py --reconcile ID --evidence REF`, which leaves the logs as they are.
+- Runs with an empty Rust or Go test target can pass when other tests ran. Ordinary log lines no longer turn a passing run into a failure.
+- An increment can delete a file if its row declares it under `Files deleted:`. Paths with brackets or parentheses can be reviewed.
+- A re-install no longer stops halfway on a `plant:` block with lists or hyphenated keys.
+- The spec and plan checks again catch open rows under a renamed status column, and accept punctuation, fenced headings and progress tables. Grafts accept ordinary spec index tables.
+- Recovery after `cd` records the files that were read.
+- CYPRESS Workspace: middle click pastes the newest selection on X11, Relocate keeps history with a folder that still exists, and several clipboard, file-watch and settings-loading faults are fixed.
 
-- Shipped defects, concurrency, stateful behavior and migrations require independent regression coverage. Only a low-risk mechanical change to one contract can combine test and code authorship, and the plan must opt in. If the implementer changes an independent test or fixture while its fix is pending, verification stops and the tester takes it back.
-- A test can protect several requirements. Internal invariants and uncertain existing behavior can warrant tests too. Test size prompts a review of coverage and upkeep. It sets no quota.
-- A one-line edit that adds a dependency or changes access still needs full planning. Around 40 contracts, check whether the specification covers separate goals before splitting it. A rejected design can hold a routine change until the underlying decision is resolved.
-- “Do it yourself” assigns the edit to the session. Planned edits keep their review and security checks. Permissions carry their scope, expiry and any revocation. The Claude Code question reminder is off by default. Set `CYPRESS_ASK_CHECK=1` before launching Claude Code to try it.
-- You can inspect Git history and compare files in temporary directories. The write guard still blocks temporary destinations. A baton pass leaves shared files and unrelated staged changes alone.
+### Upgrading
 
-### Fixes
+This is the first tagged release since 14.0.0. If you are coming from 14.0.0, also read the 14.0.1 to 14.1.6 entries in `CHANGELOG.md`.
 
-The cycle driver checks both the specification number and the contract when matching a commit. If the plan names a child repository, a matching commit in another repository no longer counts. Planning, execution and export agree on increment IDs. Duplicate execution fields stop the run.
+Run the normal graft. A specification approved while a check result was recorded in it may report a changed scope once; approve it again. A wrapper that hides a test runner's exit code is now caught only when it prints a standard runner summary.
 
-The optional tools now replace a batch of secrets together, preserve existing branch changes on first publication and report a check that never started. The reference material covers recovery after an interrupted erasure, byte ranges in TypeScript buffers, timestamp conversion and the difference between legislation, guidance and consultation drafts.
-
-### Before you upgrade
-
-Use the [graft prompt](https://github.com/llopresto87/Cypress/blob/v14.0.0/GRAFT_PROMPT.md) from this version. Review pending tests, plan dependencies and worker assignments together, including on projects already using v13. Keep completed work and the original evidence for past decisions. Run both plan and specification checks alongside the [workflow readiness checks](https://github.com/llopresto87/Cypress/blob/v14.0.0/INSTALL.md#upgrading). If you copied optional tools, check your CI scripts against the [exit code changes](https://github.com/llopresto87/Cypress/blob/v14.0.0/tool-corpus/README.md#exit-code-changes-since-v11).
-
-### Verification limits
-
-We checked test assignment and review behavior in isolated projects. We have yet to measure the cost of the new split on a large feature. The write guard checks tool inputs and cannot see every file a running program writes. Projects adopting the erasure procedure still need to test recovery against their own stores.
+The Workspace changes were tested on macOS. The Linux and Windows code was type-checked at most, and nothing was run on either.

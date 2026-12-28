@@ -393,6 +393,14 @@ An independent specialist challenges consequential architecture before
 implementation. Record the challenge with the design. Routine §9 bases
 need no separate record unless an unresolved review cause reopens them.
 
+Set both §0 boundaries from 1 on a new plan. On an inherited plan,
+confirm design readiness and build sheets from the first new or reopened
+row at the next planning pass. Review earlier lettered rows too. Close
+required sheets and resolve design holds before dispatch. For an approved
+whole spec, use [`cycle.py start-spec`](../DOCUMENTATION.md#checking-a-whole-specification)
+in a fresh unit to record its obligations and integration command.
+See [implementation readiness](../protocols/specify-joint-pass.md).
+
 ## grill
 
 *Source: `protocols/grill.md`*
@@ -517,7 +525,9 @@ not). Rows are listed in dependency order. An increment is ready when
 it names its spec contracts, its cited §10 tests (or its `none`), the
 `Run:` or `Review:` its kinds call for, its rollback and its
 dependencies; otherwise re-slice. Consolidation leaves no contract without
-its last sufficient evidence.
+its last sufficient evidence. From the readiness boundary, a missing or
+unknown phase stops the schedule. Split mixed phases into rows linked by
+`Depends on:`. Use exact file paths from one checkout per reviewed increment.
 
 A new pipeline or deploy path starts as a walking skeleton: its first
 increment lands the pipeline with every job stubbed and runs it once on the
@@ -674,7 +684,11 @@ low or medium-low pair for one contract, a matching §10 test, explicit
 `Trust path: no` and no conflicting trust claim. Shipped defects, stateful
 behavior, concurrency and migrations keep independent regression coverage.
 Return corrections of independent tests to their author. Reviewers may
-batch work with a separate verdict for each increment.
+batch work with a separate verdict for each increment. Bind each verdict
+to the full commit ID in the checkout that owns the files. A shared RED
+reserves its files through the last dependent GREEN. Its test and fixture
+hashes still matter at integration. After a ruling changes that evidence,
+rerun and review the dependent work ([cycle rules](../core/method/delegation-cycle-economy.md)).
 
 Only the session writes grill.md; workers report
 what they did in the handback (`rule.grill`).
@@ -1472,8 +1486,16 @@ Before sign-off, attribute every unit of work to the spawn that
 produced it. `python3 docs/graph/brief.py --log` prints one line per
 spawn from the spawn log `brief.py` wrote when it composed each brief
 (`docs/graph/plans/spawns.jsonl`): spawn_id, role, route, effort and any
-emulation. Then:
+emulation. Reconcile repeated IDs against independent records before
+attributing work. Preserve every original row.
 
+- For trust reviews, `brief.py --log` checks that security was requested
+  after the latest review for the same unit, increments and revision.
+  Check the returned verdict separately with `cycle.py`.
+- `--accepted` covers landed governed GREENs only, possibly none.
+  Before claiming the [whole spec](../DOCUMENTATION.md#checking-a-whole-specification),
+  run `complete-spec` with the approved integration command. Report the
+  tested tip, log, follow-up and sign-offs separately.
 - A unit of work with no spawn record → BLOCK. A brief composed by hand
   leaves no record, so every brief goes through `brief.py`.
 - Out-of-domain authoring → FLAG: a role whose `routing_triggers` do not
@@ -2491,6 +2513,12 @@ propose the conversion, `skill-corpus/evidence-first-conversion`, placed with
 `install.sh <host> --expertise`. The owner starts it as its own unit of work,
 because a graft leaves every test in place. A plant at 8.7.0 or later owes
 nothing, and no later graft repeats it.
+
+**Record migration.** Review [the proposed changes](../INSTALL.md#upgrading-to-v14)
+to missing §0 boundaries and status cells in the spec index. The specification
+owns its status. Apply only the ratified diff with its matching digest and
+external backups. Reconcile repeated IDs and legacy references against
+handbacks and `cycle.py lanes`. Graft closes no reservations.
 
 **Decision-flow migration.** Check affected plants including 13.0.0.
 Only a dated original decision supports historical acceptance. Preserve

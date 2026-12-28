@@ -84,6 +84,57 @@ expect Bash 'setsid nohup ./install.sh > install.log 2>&1 & echo $! > install.pi
                                                         0 "detached installer passes"
 expect Bash 'setsid ./install.sh &'                     2 "detached without a log and a pid still blocks"
 
+# --- bounds, exemptions and logs belong to the job that carries them --------
+# A refusal must identify the step to reissue, even after a valid launch.
+expect_step() {  # $1 = command  $2 = offending step  $3 = label
+  run "$(mkjson Bash "$1")"
+  [[ "$RC" == 2 && "$ERR" == "[bound-hook] BLOCKED: \`$2\` is blocking-prone "* ]] ||
+    fail "$3: expected a refusal for $2, got exit $RC: $ERR"
+  echo "  $3 — OK"
+}
+
+expect_step 'timeout 600 make all && cargo build --release' 'cargo build --release' "each foreground build needs its own bound"
+expect_step '(timeout 90 make && make test)' 'make test' "the reissue omits surrounding group syntax"
+expect Bash 'timeout 600 make all && timeout 900 cargo build --release' 0 "two bounded builds pass"
+expect_step $'timeout 90 make && make test\nmake -n clean' 'make test' "the next dry run cannot excuse a build"
+expect_step $'docker run base test\ndocker run -d base watch' 'docker run base test' "detach flags stay on their line"
+expect Bash $'tail -n 10 build.log\ntimeout 5 tail -f build.log' 0 "a bounded follower does not turn a snapshot into a follower"
+expect Bash $'timeout 600 \\\n  make all' 0 "a continued timeout still covers the build"
+expect_step 'cat setup.txt | sh && make -n' 'sh' "a pipe to a shell is inspected before the next step"
+
+launch='nohup make all > build.log 2>&1 & echo $! > build.pid'
+expect_step "$launch; tail -f build.log" 'tail -f build.log' "a detached build does not detach its monitor"
+expect_step "cargo build && $launch" 'cargo build' "a later launch does not excuse a foreground build"
+expect Bash "$launch; timeout 5 tail -f build.log" 0 "a detached build and bounded monitor pass"
+expect Bash 'setsid cargo build > "job log" 2>&1 &
+echo "$!" > "job pid"' 0 "a logged launch can record its pid on the next line"
+expect Bash 'nohup make all > build.log 2>&1 & # save the job id
+echo $! > build.pid' 0 "a comment before the pid write leaves the launch intact"
+expect Bash 'nohup make all > build.log 2>&1 & echo started; echo $! > build.pid' 0 "a foreground message leaves the last background pid intact"
+expect_step 'nohup make all 2>&1 & echo $! > build.pid' 'nohup make all 2>&1' "merging streams does not write a log"
+expect_step 'nohup make all & echo $! > build.pid' 'nohup make all' "a pid file is not a log"
+expect_step "nohup cargo build > other.log & $launch" 'nohup cargo build > other.log' "each background job needs its own pid"
+expect Bash "setsid cargo build > other.log & echo \$! > other.pid; $launch" 0 "two complete launches pass"
+
+expect Bash 'timeout 600 bash -c "cd src && make all && make test"' 0 "the outer bound covers the whole payload"
+expect_step 'timeout 600 sh -c "make && make test" && make package' 'make package' "the outer bound ends with the wrapper"
+expect_step 'sh -c "timeout 600 make && make test"' 'make test' "an inner bound covers only its own step"
+expect Bash 'nohup sh -c "make && make test" > build.log 2>&1 & echo $! > build.pid' 0 "a detached shell covers its whole payload"
+
+# A wrapper behind a launcher the guard does not parse still runs its payload.
+expect Bash 'flock /tmp/l bash -c "cd x; make"'          2 "a build behind flock is inspected"
+expect Bash 'stdbuf -oL bash -c "true; killall node"'    2 "a killer behind stdbuf is inspected"
+expect Bash 'watch -n1 bash -c "true; pkill foo"'        2 "a killer behind watch is inspected"
+expect Bash '/usr/bin/env bash -c "cd x && make"'        2 "a build behind a pathed env is inspected"
+expect Bash "echo a | xargs -n1 sh -c 'cd \$0 && npm install'" 2 "an install behind xargs is inspected"
+expect Bash "find . -type d -exec sh -c 'cd \"\$1\" && make' _ {} \\;" 2 "a build behind find -exec is inspected"
+expect Bash 'timeout 60 flock /tmp/l bash -c "cd x; make"' 0 "the outer bound covers a wrapper behind a launcher"
+expect Bash 'timeout 60 flock /tmp/l bash -c "true; pkill foo"' 2 "a bound never covers a killer"
+expect Bash '(timeout 9 true) && flock /tmp/l bash -c "make"' 2 "a closed group's bound stays in the group"
+expect Bash 'nohup flock /tmp/l sh -c "cd x; make" > b.log 2>&1 & echo $! > b.pid' 0 "a detached launcher covers its wrapper"
+expect Bash 'echo bash -c "make"'                        0 "printed words are not a wrapper"
+expect Bash 'nohup make all >| build.log 2>&1 & echo $! >| build.pid' 0 "a clobbering redirect is not a pipe"
+
 # --- signalling: by recorded pid only ---------------------------------------
 expect Bash 'kill -TERM $(cat run.pid)'                 0 "kill by recorded pid passes"
 expect Bash 'kill -9 4321'                              0 "kill by numeric pid passes"

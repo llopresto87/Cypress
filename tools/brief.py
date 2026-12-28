@@ -30,7 +30,7 @@ line appear only where it differs from the role's `model:`.
 
   python3 docs/graph/brief.py --role tester --spawn-id orchestrator.3.tester.1 \
       --task "<exact task line>" --route "<agent-lint line or rationale>" \
-      [--kind KIND [--label LABEL] | --effort "<value (reason)>"] [--charter] --part FILE|- [--out PATH]
+      [--kind KIND [--label LABEL] | --effort "<value (reason)>"] [--charter] --part FILE|- [--out PATH] [--retry]
       [--emulated "<reason>"] [--plan PATH] [--increments N[,N] --unit U [--alone "<reason>"]]
   python3 docs/graph/brief.py --log
 
@@ -40,19 +40,27 @@ written to PATH and stdout carries only a three-line spawn prompt that points
 at it: where the spawn prompt stays in the caller's context, the brief then
 never enters it, and the file is the brief's record beside the handbacks.
 
-Every composed brief appends one JSON line to `spawns.jsonl` beside the plan
-(spawn_id, role, task, route, effort, emulated, brief path, time):
-the spawn's attribution record, so the worker echoes none of it and the
-deliver-time attribution assertion reads the log. A spawn_id already logged
-for another role is refused (mint once, `delegation.tracing`).
+Each new spawn appends one JSON line to `spawns.jsonl` beside the plan. The
+brief and direct writers reserve each ID once, including across roles.
+`direct.N` belongs to the session. Use a fresh path for `--out`. To recover
+identical output, repeat the original composition with `--retry`. This adds
+no dispatch. Continue an existing worker on its host with the same ID
+(`delegation.continuation`). A new worker needs a new ID.
 `--log` prints the log as the delivery's attribution lines, then the Session
 metrics lines the log and the token ledger decide, in the form
 session-metrics.py reads: `- Spawns:` (role×count class/effort), `- Serial
 waits:` (issue groups: compositions more than ISSUE_GAP seconds apart are two
 issues) and `- Tokens:` (the ledger's sums, a count any record lacks `not
 recorded`, or `not recorded: <reason>`). It exits 1 with no spawn logged, and
-1 with a BLOCK line for each logged review of trust-path files that no later
-`security` spawn follows (`test-first.security-path`). For planned direct
+1 with a BLOCK line for each trust review missing a later `security` request
+for the same unit, increments and revision. Cycle checks the verdict. The
+A later review of the same unit and increment replaces the earlier request,
+so only the latest review of each increment owes one. Rows an older brief.py
+repeated for one dispatch (same ID, role and assignment) count once. The log
+shows other historical collisions separately, excludes those IDs from the
+metrics and blocks until `--reconcile ID --evidence REF` records the check in
+`reconciled.jsonl`, leaving both ledgers as they are. A reconciled ID still
+supplies no security request or review. For planned direct
 edits the reviewer supplies `--reviews-direct direct.1,direct.2`. A missing
 review blocks delivery even when `--owner-order` assigned the edit.
 
@@ -86,18 +94,25 @@ cache_read, output, source). A count the usage object does not give is the
 literal `not recorded`; nothing is estimated and no price is stored.
 `--tokens SPAWN_ID --transcript PATH` reads a Claude Code subagent transcript
 instead: each message counts once, from the last record carrying its id.
-Exit 0 with one `tokens:` line; exit 2 naming an unlogged or already recorded
-spawn_id, a key outside the schema, or a count that is not a whole number.
+Only a complete set of reported models identifies the work. Known 5m and
+1h cache writes together cannot exceed a reported total.
+Exit 0 with one `tokens:` line. Exit 2 names an unlogged, direct, ambiguous
+or already recorded spawn_id, a key outside the schema, or invalid usage.
 """
 
 import argparse
 import datetime
+import fcntl
+import hashlib
 import importlib.util
 import json
 import re
 import shlex
+import stat
 import subprocess
 import sys
+from contextlib import contextmanager, nullcontext
+from copy import copy
 from pathlib import Path
 
 GRAPH = Path(__file__).resolve().parent
@@ -259,18 +274,33 @@ def derive_effort(role: str, kind: str, label: str, security_path: bool, trust: 
 def changed_paths(plant: Path, part: str) -> list[str]:
     """Plant-relative paths a review covers: the uncommitted changes in the
     plant and in each repository directly under it, and the existing files
-    the task part names."""
+    the task and part name."""
     paths = set()
     repos = [plant] + sorted(d for d in plant.iterdir() if (d / ".git").exists())
     for repo in repos:
         try:
-            r = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=all"],
-                               capture_output=True, text=True, timeout=60)
+            r = subprocess.run(["git", "-C", str(repo), "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+                               capture_output=True, timeout=60)
         except (OSError, subprocess.SubprocessError):
             continue
         prefix = "" if repo == plant else repo.name + "/"
-        for line in r.stdout.splitlines() if r.returncode == 0 else []:
-            paths.add(prefix + line[3:].split(" -> ")[-1].strip('"'))
+        # Porcelain -z puts the original name in a separate, unprefixed
+        # field after a rename or copy. Either endpoint can carry trust.
+        if r.returncode:
+            continue
+        records = iter(r.stdout.decode("utf-8", errors="replace").split("\0"))
+        for entry in records:
+            if entry:
+                paths.add(prefix + entry[3:])
+                if "R" in entry[:2] or "C" in entry[:2]:
+                    paths.add(prefix + next(records))
+    if any(q in part for q in "`'\""):
+        try:
+            gl = _load("cypress_grill_lint", "grill-lint.py")
+            names = gl.file_tokens([("review", part)])["review"]
+        except (OSError, ImportError, AttributeError):
+            names = []  # Older installs still use the slashed-path reader below.
+        paths.update(name for name in names if "/" not in name and (plant / name).is_file())
     for tok in re.findall(r"[\w.-]+(?:/[\w.-]+)+", part):
         tok = tok.rstrip(".")
         if (plant / tok).is_file():
@@ -294,17 +324,209 @@ def spawn_log(plan: Path) -> Path:
     return plan.parent / "spawns.jsonl"
 
 
-def read_log(plan: Path) -> list[dict]:
-    path = spawn_log(plan)
-    if not path.is_file():
-        return []
-    rows = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+class LogError(Exception):
+    """Refuse an attribution that cannot be established from the records."""
+
+
+# What an older brief.py could change when it logged one dispatch again.
+RECOMPOSED = ("at", "base_dirty", "notice")
+
+
+def same_dispatch(first: dict, again: dict) -> bool:
+    """A repeat from before IDs were reserved. A row carrying a composition
+    digest was reserved once, so its repeat is a collision."""
+    if "composition_sha256" in first or "composition_sha256" in again:
+        return False
+    return ({k: v for k, v in first.items() if k not in RECOMPOSED}
+            == {k: v for k, v in again.items() if k not in RECOMPOSED})
+
+
+class Ledger:
+    """Physical rows in issue order, plus an index only for unique identities."""
+
+    def __init__(self, path: Path, *, missing=False):
+        self.path = path
+        self.rows = {}
+        self.unique = {}
+        self.ambiguous = set()
+        self.errors = []
+        self.separator = b""
+        if missing:
+            return
         try:
-            rows.append(json.loads(line))
-        except ValueError:
+            f = path.open("rb")
+        except FileNotFoundError:
+            return
+        with f:
+            for i, line in enumerate(f, 1):
+                self.separator = b"" if line.endswith(b"\n") else b"\n"
+                if not line.strip():
+                    continue
+                try:
+                    row = json.loads(line.decode("utf-8"))
+                except ValueError:
+                    row = None
+                if not isinstance(row, dict):
+                    self.errors.append(f"line {i} is not a JSON record")
+                    continue
+                sid = row.get("spawn_id")
+                if not isinstance(sid, str) or not sid.strip():
+                    self.errors.append(f"line {i} has no spawn_id")
+                    continue
+                self.rows[i] = row
+                if sid in self.unique:
+                    if same_dispatch(self.unique[sid], row):
+                        continue
+                    self.ambiguous.add(sid)
+                    del self.unique[sid]
+                elif sid not in self.ambiguous:
+                    self.unique[sid] = row
+
+    def append(self, rows: list[dict]):
+        # A complete last record can lack its newline. Never append through a torn one.
+        if rows:
+            data = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+            with self.path.open("ab") as f:
+                f.write(self.separator + data.encode("utf-8"))
+
+
+@contextmanager
+def locked_logs(plan: Path, *, write=False, mint=False):
+    """One lock for both append-only files. No lockfile to strand on interruption."""
+    path = spawn_log(plan)
+    if mint:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        lock = path.open("ab" if mint else "rb")
+    except FileNotFoundError:
+        if mint:
+            raise
+        # No spawn to attribute. A reader must not create either file.
+        yield Ledger(path, missing=True), Ledger(token_ledger(plan))
+        return
+    with lock:
+        fcntl.flock(lock, fcntl.LOCK_EX if write or mint else fcntl.LOCK_SH)
+        spawns, tokens = Ledger(path), Ledger(token_ledger(plan))
+        if write or mint:
+            for log in (spawns, tokens):
+                if log.errors:
+                    raise LogError(f"{log.path} {log.errors[0]}; reconcile it before appending")
+        yield spawns, tokens
+
+
+def read_logs(plan: Path) -> tuple[Ledger, Ledger]:
+    with locked_logs(plan) as snapshots:
+        return snapshots
+
+
+def read_log(plan: Path) -> list[dict]:
+    return list(read_logs(plan)[0].rows.values())
+
+
+def reconciliations(plan: Path) -> Path:
+    return plan.parent / "reconciled.jsonl"
+
+
+def occurrences(sid: str, *ledgers: Ledger) -> str:
+    """Bind a reconciliation to the rows it looked at. Another one reopens it."""
+    rows = [[r for r in ledger.rows.values() if r["spawn_id"] == sid] for ledger in ledgers]
+    return hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+
+
+def reconciled(plan: Path, *ledgers: Ledger) -> dict:
+    """spawn_id -> evidence, for collisions checked as they stand now. An
+    unreadable line settles nothing."""
+    try:
+        lines = reconciliations(plan).read_bytes().split(b"\n")
+    except FileNotFoundError:
+        return {}
+    out = {}
+    for line in lines:
+        try:
+            row = json.loads(line.decode("utf-8"))
+            sid, evidence = row["spawn_id"], row["evidence"]
+            if row["rows"] == occurrences(sid, *ledgers):
+                out[sid] = evidence
+        except (ValueError, KeyError, TypeError):
             continue
-    return rows
+    return out
+
+
+def reconcile(argv: list) -> int:
+    """`--reconcile ID --evidence REF`: record that a collision was checked
+    against its handbacks. Neither ledger changes."""
+    rp = argparse.ArgumentParser(prog="brief.py --reconcile")
+    rp.add_argument("--reconcile", required=True, metavar="SPAWN_ID")
+    rp.add_argument("--evidence", required=True, help="where the handbacks for each occurrence were checked")
+    rp.add_argument("--plan", default=str(GRAPH / "plans" / "grill.md"))
+    a = rp.parse_args(argv)
+    sid, plan, evidence = a.reconcile, Path(a.plan), a.evidence.strip()
+    if not evidence or not single_line(evidence):
+        raise LogError("--evidence needs one line naming what was checked")
+    with locked_logs(plan, write=True) as (log, tokens):
+        if sid not in log.ambiguous | tokens.ambiguous:
+            raise LogError(f"{sid} is not an ambiguous spawn_id in {log.path} or its token ledger")
+        if sid in reconciled(plan, log, tokens):
+            raise LogError(f"{sid} is already reconciled as it stands")
+        row = {"spawn_id": sid, "rows": occurrences(sid, log, tokens), "evidence": evidence,
+               "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+        with reconciliations(plan).open("a+b") as f:
+            # A torn last line stays unreadable. Start this record on its own line.
+            if f.tell():
+                f.seek(-1, 2)
+                if f.read(1) != b"\n":
+                    f.write(b"\n")
+            f.write((json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8"))
+    print(f"reconciled: {sid}. It stays out of the metrics and supplies no request or review")
+    return 0
+
+
+def record_spawn(plan: Path, rec: dict, body="", retry=False, *, expected_rows=None, decision=None):
+    """Reserve and publish once, after composition and before returning a prompt."""
+    with (locked_logs(plan, write=True, mint=not retry) as (log, tokens),
+          decision.issuing(LogError) if decision else nullcontext()):
+        if expected_rows is not None and expected_rows != len(log.rows):
+            raise LogError("the assignment log changed during composition. Recheck cycle.py --next")
+        if rec.get("direct"):
+            # Count neither lines nor direct rows: old logs can have gaps or
+            # a specialist already occupying a direct ordinal.
+            highest = max((int(m[1]) for ledger in (log, tokens) for r in ledger.rows.values()
+                           if (m := re.fullmatch(r"direct\.([0-9]+)", r["spawn_id"]))), default=0)
+            rec["spawn_id"] = f"direct.{highest + 1}"
+        sid = rec["spawn_id"]
+        if sid in log.ambiguous or sid in tokens.ambiguous:
+            raise LogError(f"ambiguous spawn_id {sid}; reconcile the records first")
+        prior = log.unique.get(sid)
+        if retry:
+            # Older unscoped rows bind kind only in the composition digest.
+            if prior and "kind" not in prior and not rec.get("increments"):
+                rec.pop("kind", None)
+
+            def assignment(row):
+                return {k: v for k, v in row.items() if k not in RECOMPOSED}
+            if not prior or assignment(prior) != assignment(rec):
+                raise LogError(f"--retry needs the exact original composition of {sid}")
+        elif prior:
+            raise LogError(f"spawn_id {sid} is already logged for role {prior.get('role')!r}; "
+                           "mint a new ID, use --retry for identical output, or continue the worker on its host")
+        elif sid in tokens.unique:
+            raise LogError(f"spawn_id {sid} already has a token record; reconcile it before attribution")
+        if rec.get("brief"):
+            dest = Path(rec["brief"])
+            if dest.name in (log.path.name, tokens.path.name, reconciliations(plan).name):
+                raise LogError("--out cannot name a ledger")
+            if retry and dest.exists():
+                if dest.read_bytes() != body.encode("utf-8"):
+                    raise LogError(f"--retry would overwrite a changed brief at {dest}")
+            else:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with dest.open("x", encoding="utf-8") as f:
+                    f.write(body)
+        if retry:
+            print(f"brief: recovered {sid}; no new spawn or request logged", file=sys.stderr)
+        else:
+            rec["at"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+            log.append([rec])
 
 
 NR = "not recorded"
@@ -316,50 +538,151 @@ def token_ledger(plan: Path) -> Path:
     return plan.parent / "tokens.jsonl"
 
 
-def transcript_usage(path: Path) -> dict:
-    """Sums of a Claude Code subagent transcript's `assistant` usage, each
-    message id counted once from its last record (a streamed message repeats
-    its id and only the last record holds the final output count); a
-    `<synthetic>` record is the host's, not a model response. No usage gives {}."""
+def transcript_header(path: Path) -> tuple[str, str] | None:
+    """Only the opening line of the first user prompt identifies the worker."""
+    with path.open(encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if not isinstance(row, dict) or row.get("type") != "user":
+                continue
+            message = row.get("message")
+            text = message.get("content") if isinstance(message, dict) else message
+            if isinstance(text, list):
+                text = next((b.get("text") for b in text if isinstance(b, dict) and b.get("type") == "text"), "")
+            if isinstance(text, str):
+                opening = text.partition("\n")[0].removesuffix("\r")
+                m = re.fullmatch(r"You are `([^`]+)`, a CYPRESS specialist\. spawn_id: (\S+)", opening)
+                if m:
+                    return m[1], m[2]
+            break
+    return None
+
+
+def whole_count(value) -> bool:
+    return type(value) is int and value >= 0
+
+
+def cache_overflow(row: dict) -> bool:
+    """Known cache-write buckets are a lower bound, even with one missing."""
+    total = row.get("cache_write")
+    parts = (row.get("cache_write_5m"), row.get("cache_write_1h"))
+    return whole_count(total) and sum(v for v in parts if whole_count(v)) > total
+
+
+def usage_rows(ledger: Ledger) -> dict:
+    """Keep independent fields usable without trusting a contradictory split."""
+    if ledger.errors:
+        return {}
+    return {sid: (dict(row, cache_write=NR, cache_write_5m=NR, cache_write_1h=NR)
+                  if cache_overflow(row) else row)
+            for sid, row in ledger.unique.items()}
+
+
+def log_time(value) -> datetime.datetime:
+    # fromisoformat also accepts a bare date and supplies midnight.
+    if not isinstance(value, str) or not re.search(r"[Tt ]\d{2}", value):
+        raise ValueError("missing time of day")
+    return datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def single_line(value) -> bool:
+    return isinstance(value, str) and (not value or value.splitlines() == [value])
+
+
+def transcript_records(path: Path):
+    """Yield the host row, its assistant message (if any) and replay keys."""
+    # Only physical newlines delimit JSONL. A message may contain U+2028.
+    with path.open(encoding="utf-8") as f:
+        for line in f:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(r, dict):
+                continue
+            m = r.get("message")
+            if r.get("type") != "assistant" or not isinstance(m, dict):
+                yield r, None, ()
+                continue
+            if m.get("model") == "<synthetic>":
+                continue
+            mid = m.get("id")
+            if mid is not None and type(mid) not in (str, int):
+                raise ValueError("invalid assistant message id")
+            # A local message ID alone is insufficient across files.
+            keys = []
+            uid, request = r.get("uuid"), r.get("requestId")
+            if isinstance(uid, str) and uid.strip():
+                keys.append(("uuid", uid))
+            if isinstance(request, str) and request.strip() and mid not in (None, ""):
+                keys.append(("request", request, mid))
+            yield r, m, keys
+
+
+def transcript_usage(path: Path, *, events: set | None = None) -> dict:
+    """Sum a field only if every final assistant message reports it. Earlier
+    stream records can identify a replay but their counts are provisional."""
     last = {}
     stamps = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for r, m, keys in transcript_records(path):
+        if m is not None:
+            if events is not None:
+                events.update(keys)
+            mid = m.get("id")
+            # A missing ID cannot alias any host ID or another anonymous row.
+            last[object() if mid in (None, "") else mid] = m
         try:
-            r = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(r, dict):
-            continue
-        try:  # the host's own record time, when it writes one; never inferred
-            t = datetime.datetime.fromisoformat(str(r["timestamp"]).replace("Z", "+00:00"))
-            stamps.append(t if t.tzinfo else t.replace(tzinfo=datetime.timezone.utc))
+            stamps.append(log_time(r["timestamp"]))
         except (KeyError, ValueError):
             pass
-        m = r.get("message")
-        if r.get("type") != "assistant" or not isinstance(m, dict) or not isinstance(m.get("usage"), dict) \
-                or m.get("model") == "<synthetic>":
-            continue
-        last[m.get("id") or f"line{len(last)}"] = m
-    if not last:
-        return {"source": "claude-code transcript"}
+    out = {"source": "claude-code transcript"}
+    if len(stamps) >= 2 and len({s.tzinfo is None for s in stamps}) == 1:
+        out["seconds"] = int((max(stamps) - min(stamps)).total_seconds())
     host = {"input": ("input_tokens",), "cache_write": ("cache_creation_input_tokens",),
             "cache_write_5m": ("cache_creation", "ephemeral_5m_input_tokens"),
             "cache_write_1h": ("cache_creation", "ephemeral_1h_input_tokens"),
             "cache_read": ("cache_read_input_tokens",), "output": ("output_tokens",)}
-    out = {"model": ", ".join(sorted({m.get("model") for m in last.values() if m.get("model")})) or NR,
-           "source": "claude-code transcript"}
-    if len(stamps) >= 2:
-        out["seconds"] = int((max(stamps) - min(stamps)).total_seconds())
-    for key, where in host.items():
-        vals = []
-        for m in last.values():
-            v = m["usage"]
+    models = []
+    reported = {key: [] for key in host}
+    for m in last.values():
+        usage = m.get("usage")
+        if usage is None:
+            continue
+        if not isinstance(usage, dict):
+            raise ValueError("invalid assistant usage")
+        model = m.get("model")
+        if model not in (None, ""):
+            if not single_line(model):
+                raise ValueError("invalid assistant model")
+            if model.strip() and model.strip() != NR:
+                models.append(model)
+        counts = {}
+        for key, where in host.items():
+            v = usage
             for w in where:
-                v = v.get(w) if isinstance(v, dict) else None
-            if isinstance(v, int) and not isinstance(v, bool):
-                vals.append(v)
-        if vals:
-            out[key] = sum(vals)
+                if not isinstance(v, dict):
+                    raise ValueError(f"invalid {where[0]} in assistant usage")
+                if w not in v:
+                    v = NR
+                    break
+                v = v[w]
+            if v == NR:
+                continue
+            if not whole_count(v):
+                raise ValueError(f"{where[-1]} is not a whole number")
+            counts[key] = v
+        if cache_overflow(counts):
+            raise ValueError("assistant cache write buckets exceed cache_creation_input_tokens")
+        for key, value in counts.items():
+            reported[key].append(value)
+    for key, values in reported.items():
+        if values:  # Keep partial usage distinct from a transcript with none.
+            out[key] = sum(values) if len(values) == len(last) else NR
+    # A partial model list would attribute every count to the known subset.
+    if models and len(models) == len(last):
+        out["model"] = ", ".join(sorted(set(models)))
     return out
 
 
@@ -374,6 +697,7 @@ def record_tokens(argv: list) -> int:
     sid, plan = a.tokens, Path(a.plan)
     try:
         if a.transcript:
+            header = transcript_header(Path(a.transcript))
             usage = transcript_usage(Path(a.transcript))
         else:
             usage = json.loads(sys.stdin.read() if a.usage == "-" else Path(a.usage).read_text(encoding="utf-8"))
@@ -388,48 +712,62 @@ def record_tokens(argv: list) -> int:
         print(f"brief: --tokens: {', '.join(extra)} is outside the ledger's keys "
               f"({', '.join(TOKEN_KEYS[1:])}); no price is stored", file=sys.stderr)
         return 2
-    for k in COUNTS:
+    for k in ("model", "source"):
+        if not single_line(usage.get(k, NR)):
+            print(f"brief: --tokens: {k} must be single-line text", file=sys.stderr)
+            return 2
+    for k in (*COUNTS, "seconds"):
         v = usage.get(k, NR)
-        if v != NR and (isinstance(v, bool) or not isinstance(v, int) or v < 0):
+        if v != NR and not whole_count(v):
             print(f"brief: --tokens: {k} is {v!r}, not a whole number or {NR!r}", file=sys.stderr)
             return 2
-    if not any(r.get("spawn_id") == sid for r in read_log(plan)):
-        print(f"brief: spawn_id {sid} is not in the spawn log {spawn_log(plan)}", file=sys.stderr)
-        return 2
-    ledger = token_ledger(plan)
-    held, i = [], 0
-    try:
-        for i, l in enumerate(ledger.read_text(encoding="utf-8").splitlines() if ledger.is_file() else [], 1):
-            if l.strip():
-                rec = json.loads(l)
-                if not isinstance(rec, dict):
-                    raise ValueError("not a JSON object")
-                held.append(rec)
-    except (OSError, ValueError) as e:
-        print(f"brief: {ledger} line {i} is not a JSON record ({e}); the ledger is append-only, "
-              f"so repair it by hand", file=sys.stderr)
-        return 2
-    if any(r.get("spawn_id") == sid for r in held):
-        print(f"brief: spawn_id {sid} is already recorded in {ledger}; the ledger is append-only", file=sys.stderr)
+    if cache_overflow(usage):
+        print("brief: --tokens: cache write buckets exceed cache_write", file=sys.stderr)
         return 2
     rec = {k: usage.get(k, NR) for k in TOKEN_KEYS}
     rec["spawn_id"] = sid
-    if isinstance(usage.get("seconds"), int) and not isinstance(usage.get("seconds"), bool):
+    if whole_count(usage.get("seconds")):
         rec["seconds"] = usage["seconds"]
-    with open(ledger, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    with locked_logs(plan, write=True) as (log, ledger):
+        if sid in log.ambiguous:
+            raise LogError(f"ambiguous spawn_id {sid}; reconcile the spawn log before recording usage")
+        if sid not in log.unique:
+            raise LogError(f"spawn_id {sid} is not in the spawn log {log.path}")
+        if log.unique[sid].get("direct"):
+            raise LogError(f"{sid} is a direct edit, not a worker spawn")
+        if a.transcript and header and header != (log.unique[sid].get("role"), sid):
+            raise LogError(f"the transcript header does not match the logged role and spawn_id {sid}")
+        if sid in ledger.unique or sid in ledger.ambiguous:
+            raise LogError(f"spawn_id {sid} is already recorded in {ledger.path}; the ledger is append-only")
+        ledger.append([rec])
     print(f"tokens: {sid} — {rec['model']} — input {rec['input']}, cache write {rec['cache_write']} "
           f"(5m {rec['cache_write_5m']}, 1h {rec['cache_write_1h']}), cache read {rec['cache_read']}, "
           f"output {rec['output']} — source: {rec['source']}")
     return 0
 
 
+def recorded_events(log: Ledger, ledger: Ledger, transcripts: dict):
+    """Stream prior event identities from the matching files still present.
+    The append-only ledger itself stores no event IDs."""
+    for sid in ledger.unique.keys() & log.unique.keys():
+        worker = log.unique[sid]
+        if worker.get("direct"):
+            continue
+        for role, path in transcripts.get(sid, []):
+            if role != worker.get("role"):
+                continue
+            try:
+                for _, _, keys in transcript_records(path):
+                    yield from keys
+            except (OSError, ValueError):
+                continue
+
+
 def record_all_tokens(argv: list) -> int:
     """`--tokens-all DIR`: the ledger rows of every logged spawn that has none,
     read in one call from the Claude Code subagent transcripts under DIR. A
-    transcript belongs to the spawn whose id it names exactly once; a spawn
-    with no transcript, or with several, stays unrecorded and is named, never
-    estimated. The same rows `--tokens ID --transcript` writes, in one pass."""
+    worker needs one matching transcript and no assistant event shared
+    with another worker. Name skipped workers and never estimate usage."""
     tp = argparse.ArgumentParser(prog="brief.py --tokens-all")
     tp.add_argument("--tokens-all", required=True, metavar="DIR")
     tp.add_argument("--plan", default=str(GRAPH / "plans" / "grill.md"))
@@ -438,75 +776,101 @@ def record_all_tokens(argv: list) -> int:
     if not root.is_dir():
         print(f"brief: --tokens-all: {root} is not a directory", file=sys.stderr)
         return 2
-    ledger = token_ledger(plan)
-    held = set()
-    try:
-        for l in ledger.read_text(encoding="utf-8").splitlines() if ledger.is_file() else []:
-            if l.strip():
-                held.add(json.loads(l)["spawn_id"])
-    except (OSError, ValueError, KeyError, TypeError) as e:
-        print(f"brief: {ledger} is not a JSON record ledger ({e}); the ledger is append-only, "
-              f"so repair it by hand", file=sys.stderr)
-        return 2
-    owed = [i for i in dict.fromkeys(r["spawn_id"] for r in read_log(plan)
-                                     if r.get("spawn_id") and not r.get("direct")) if i not in held]
-    texts = {}   # the first user record of each transcript: the spawn prompt, which names its spawn_id
+    transcripts = {}
     for f in sorted(root.rglob("*.jsonl")):
         try:
-            for line in f.read_text(encoding="utf-8").splitlines():
-                r = json.loads(line) if line.strip() else None
-                if isinstance(r, dict) and r.get("type") == "user":
-                    texts[f] = json.dumps(r.get("message", ""), ensure_ascii=False)
-                    break
-        except (OSError, UnicodeError, ValueError):
+            if header := transcript_header(f):
+                role, sid = header
+                transcripts.setdefault(sid, []).append((role, f))
+        except (OSError, ValueError):
             continue
-    done, missing = [], []
-    rows = []
-    for sid in owed:
-        # the header brief.py writes first: "You are `ROLE`, a CYPRESS specialist. spawn_id: ID"
-        hit = [f for f, t in texts.items()
-               if re.search(rf"a CYPRESS specialist\. spawn_id: {re.escape(sid)}(?![\w.-])", t)]
-        if len(hit) != 1:
-            missing.append(f"{sid} ({'no transcript' if not hit else 'several transcripts'})")
-            continue
-        usage = transcript_usage(hit[0])
-        if not any(k in usage for k in COUNTS):
-            missing.append(f"{sid} (no usage)")
-            continue
-        rec = {k: usage.get(k, NR) for k in TOKEN_KEYS}
-        rec["spawn_id"] = sid
-        if isinstance(usage.get("seconds"), int):
-            rec["seconds"] = usage["seconds"]
-        rows.append(rec)
-        done.append(sid)
-    if rows:
-        with open(ledger, "a", encoding="utf-8") as fh:
-            fh.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
-    print(f"tokens: recorded {len(done)} of {len(owed)} unrecorded spawn{'s' if len(owed) != 1 else ''}"
+    with locked_logs(plan, write=True) as (log, ledger):
+        owed = [sid for sid, r in log.unique.items() if not r.get("direct")
+                and sid not in ledger.unique and sid not in ledger.ambiguous]
+        missing = [f"{sid} (ambiguous ID; reconcile before attribution)"
+                   for sid in sorted(log.ambiguous | ledger.ambiguous)]
+        pending = {}
+        owners = {}
+        shared = set()
+
+        for sid in owed:
+            hit = transcripts.get(sid, [])
+            if len(hit) != 1:
+                missing.append(f"{sid} ({'no transcript' if not hit else 'several transcripts'})")
+                continue
+            role, path = hit[0]
+            if role != log.unique[sid].get("role"):
+                missing.append(f"{sid} (transcript role mismatch)")
+                continue
+            events = set()
+            try:
+                usage = transcript_usage(path, events=events)
+            except (OSError, ValueError) as e:
+                missing.append(f"{sid} (could not read usage: {e})")
+                continue
+            if not any(k in usage for k in COUNTS):
+                missing.append(f"{sid} (no usage)")
+                continue
+            rec = {k: usage.get(k, NR) for k in TOKEN_KEYS}
+            rec["spawn_id"] = sid
+            if whole_count(usage.get("seconds")):
+                rec["seconds"] = usage["seconds"]
+            pending[sid] = rec
+            for event in events:
+                first = owners.setdefault(event, sid)
+                if first != sid:
+                    shared.update((first, sid))
+
+        # Resolve all claims before appending, independent of file order.
+        if owners:
+            prior = recorded_events(log, ledger, transcripts)
+            shared.update(owners[event] for event in prior if event in owners)
+        rows = []
+        for sid, rec in pending.items():
+            if sid in shared:
+                missing.append(f"{sid} (shared assistant event; reconcile before attribution)")
+            else:
+                rows.append(rec)
+        ledger.append(rows)
+    print(f"tokens: recorded {len(rows)} of {len(owed)} unrecorded spawn{'s' if len(owed) != 1 else ''}"
           + (f"; not recorded: {', '.join(missing)}" if missing else ""))
     return 0
 
 
-def graph_state() -> str:
-    """The state of the graph a route depends on: every node and tool file under
-    docs/graph except the plans, whose churn does not move a route, and the
-    ledgers and caches. One hash, so a changed node, a new node or a new
-    router all change it. Not bound: plant paths outside docs/graph the router
-    also reads (a `repo:` it resolves, a plant-declared record); the window from
-    composition to the worker's check is short, and a worker that finds a stale
-    fact widens its route as step 4 says."""
-    import hashlib
+def graph_inputs() -> dict:
+    """Compare file identities on both sides of routing without rereading the bodies."""
+    def fail(error):
+        raise error
+
+    inputs = {}
+    for folder, dirs, names in GRAPH.walk(on_error=fail):
+        dirs[:] = [d for d in dirs if d != "__pycache__" and not (folder == GRAPH and d == "plans")]
+        for name in names:
+            path = folder / name
+            if path.suffix in (".jsonl", ".pyc"):
+                continue
+            st = path.stat()
+            if stat.S_ISREG(st.st_mode):
+                inputs[path] = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    return inputs
+
+
+def graph_state(inputs: dict) -> str:
+    """Bind the route to graph nodes and tools. Plans, ledgers and caches do
+    not move a route. As before, plant paths outside the graph (including
+    `repo:` targets) still need the worker's stale-fact check in step 4."""
     h = hashlib.sha256()
-    for f in sorted(GRAPH.rglob("*")):
-        rel = f.relative_to(GRAPH).as_posix()
-        if not f.is_file() or rel.startswith("plans/") or "__pycache__" in rel or f.suffix in (".jsonl", ".pyc"):
-            continue
-        h.update(rel.encode() + b"\0" + f.read_bytes() + b"\0")
+    for path in sorted(inputs):
+        h.update(path.relative_to(GRAPH).as_posix().encode() + b"\0")
+        with path.open("rb") as f:
+            hashlib.file_digest(f, lambda: h)
+        h.update(b"\0")
+    if graph_inputs() != inputs:
+        raise OSError("graph changed during routing")
     return h.hexdigest()
 
 
 def route_fingerprint(task: str, role: str, state: str, load: list) -> str:
-    import hashlib
     return hashlib.sha256(json.dumps([task, role, state, load], ensure_ascii=False).encode()).hexdigest()[:16]
 
 
@@ -514,21 +878,27 @@ def precompute_route(task: str, role: str):
     """One router call supplies both the route and the separate coverage warning.
     A notice still forces the worker to route. Unreadable advice never grants a route."""
     lint = GRAPH / "graph-lint.py"
-    if not lint.is_file():
-        return None, False
     try:
+        if not lint.is_file():
+            return None, False
+        inputs = graph_inputs()
         r = subprocess.run([sys.executable, str(lint), f"--plan-json={task}", "--role", role],
                            capture_output=True, text=True, timeout=60, cwd=str(GRAPH.parent.parent))
         doc = json.loads(r.stdout)
+        # Bind the fields the brief consumes before attaching our own fingerprint.
+        if (not isinstance(doc, dict) or doc.get("schema") != "cypress.plan/1"
+                or doc.get("task_sha256") != hashlib.sha256(task.encode()).hexdigest()
+                or not isinstance(doc.get("notices"), list) or not isinstance(doc.get("load"), list)):
+            return None, False
         load = [n["id"] for n in doc["load"]]
+        if not all(isinstance(i, str) and re.fullmatch(r"[a-z][a-z0-9_.-]{0,127}", i) for i in load):
+            return None, False
+        warn = not any(i.startswith(("expertise.", "subsystem.")) for i in load)
+        if r.returncode != 0 or doc["notices"]:
+            return None, warn
+        return (route_fingerprint(task, role, graph_state(inputs), load), load), warn
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         return None, False
-    if not all(isinstance(i, str) for i in load):
-        return None, False
-    warn = not any(i.startswith(("expertise.", "subsystem.")) for i in load)
-    if r.returncode != 0 or doc.get("notices"):   # a notice (unresolved term, truncation) means the router had a caveat
-        return None, warn
-    return (route_fingerprint(task, role, graph_state(), load), load), warn
 
 
 def route_check(argv: list) -> int:
@@ -549,7 +919,12 @@ def route_check(argv: list) -> int:
     if r.get("task") != a.task or r.get("role") != a.role:
         print("route mismatch: the task line or role differs from the one routed; run step 1")
         return 1
-    if route_fingerprint(a.task, a.role, graph_state(), r.get("route_load", [])) != a.route_check:
+    try:
+        state = graph_state(graph_inputs())
+    except OSError:
+        print("route stale: the graph changed or could not be read; run step 1")
+        return 1
+    if route_fingerprint(a.task, a.role, state, r.get("route_load", [])) != a.route_check:
         print("route stale: the graph changed since the brief was composed; run step 1")
         return 1
     print("route ok")
@@ -609,17 +984,12 @@ def record_direct(argv: list) -> int:
               f"(tiers.direct-execution)", file=sys.stderr)
         return 2
     plan = Path(a.plan)
-    n = 1 + sum(1 for r in read_log(plan) if r.get("direct"))
-    rec = {"spawn_id": f"direct.{n}", "role": "session", "direct": True, "task": a.direct, "file": a.file,
+    rec = {"role": "session", "direct": True, "task": a.direct, "file": a.file,
            "route": f"direct: {a.why}" + (f" — owner order: {order}" if order else ""), "effort": "",
            **({"owner_order": order} if order else {}),
-           "requires_security": bool(reasons), "named_review": True,
-           "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
-    log = spawn_log(plan)
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with open(log, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    print(f"direct.{n} — produced_by: session — route: {rec['route']}")
+           "requires_security": bool(reasons), "named_review": True}
+    record_spawn(plan, rec)
+    print(f"{rec['spawn_id']} — produced_by: session — route: {rec['route']}")
     return 0
 
 
@@ -627,22 +997,23 @@ CLASSES = {"opus": "authoring", "sonnet": "investigation", "haiku": "investigati
 ISSUE_GAP = 60  # seconds between two compositions that make them two issues, not one
 
 
-def metrics_lines(plan: Path, rows: list[dict]) -> list[str]:
+def metrics_lines(log: Ledger, ledger: Ledger) -> list[str]:
     """The Session metrics lines the spawn log and the token ledger decide
     (protocols/deliver.md): Spawns, Serial waits and Tokens, in the form
     session-metrics.py reads. The lines that need judgment stay the lead's."""
-    every = {r["spawn_id"]: r for r in rows if r.get("spawn_id")}
+    every = log.unique
     direct = [r for r in every.values() if r.get("direct")]
     last = {k: r for k, r in every.items() if not r.get("direct")}
     groups: dict[tuple, int] = {}
     for r in last.values():
         try:
-            mdl = str(charter_head(r["role"]).get("model") or "")
+            mdl = str(charter_head(r.get("role")).get("model") or "")
             cls = CLASSES.get(mdl, mdl) if mdl else "class not recorded"
         except SystemExit:
             cls = "class not recorded"
         eff = (r.get("effort") or "").split(" ")[0] or "effort not recorded"
-        groups[(r["role"], cls, eff)] = groups.get((r["role"], cls, eff), 0) + 1
+        key = (r.get("role") or NR, cls, eff)
+        groups[key] = groups.get(key, 0) + 1
     parts = [f"{role}×{n} {cls}/{eff}" for (role, cls, eff), n in sorted(groups.items())]
     if direct:  # in-session work is not a spawn and is never counted as one (tiers.direct-execution)
         parts.append(f"session×{len(direct)} direct, no spawn")
@@ -651,8 +1022,11 @@ def metrics_lines(plan: Path, rows: list[dict]) -> list[str]:
     prev = None
     for r in last.values():
         try:
-            at = datetime.datetime.fromisoformat(r["at"])
+            at = log_time(r["at"])
         except (KeyError, TypeError, ValueError):
+            issues = []
+            break
+        if prev and (prev.tzinfo is None) != (at.tzinfo is None):
             issues = []
             break
         if prev is None or (at - prev).total_seconds() > ISSUE_GAP:
@@ -663,31 +1037,23 @@ def metrics_lines(plan: Path, rows: list[dict]) -> list[str]:
                f"issue groups, a gap over {ISSUE_GAP} s between "
                f"compositions: " + " → ".join(" ".join(g) for g in issues) + ")" if issues else
                "- Serial waits: not recorded: a spawn log line carries no composition time")
-    ledger = token_ledger(plan)
-    held, bad = {}, 0
-    for i, line in enumerate(ledger.read_text(encoding="utf-8").splitlines() if ledger.is_file() else [], 1):
-        try:
-            rec = json.loads(line) if line.strip() else {}
-        except ValueError:
-            rec = None
-        if not isinstance(rec, dict):
-            bad = bad or i
-        elif rec.get("spawn_id") in last:
-            held[rec["spawn_id"]] = rec
-    if bad:
-        out.append(f"- Tokens: not recorded: {ledger.name} line {bad} is not a JSON record")
+    held = {sid: r for sid, r in usage_rows(ledger).items() if sid in last}
+    if ledger.errors:
+        out.append(f"- Tokens: not recorded: {ledger.path.name} {ledger.errors[0]}")
+    elif not held and (ledger.ambiguous or log.ambiguous):
+        out.append("- Tokens: not recorded: no unambiguous worker usage")
     elif not held:
-        out.append(f"- Tokens: not recorded: no spawn has a record in the token ledger {ledger.name}")
+        out.append(f"- Tokens: not recorded: no spawn has a record in the token ledger {ledger.path.name}")
     else:
         def total(k):
             vals = [r.get(k) for r in held.values()]
-            ok = all(isinstance(v, int) and not isinstance(v, bool) for v in vals)
+            ok = all(whole_count(v) for v in vals)
             return str(sum(vals)) if ok else NR
         out.append(f"- Tokens: input {total('input')}, cache write {total('cache_write')} "
                    f"(5m {total('cache_write_5m')}, 1h {total('cache_write_1h')}), cache read "
                    f"{total('cache_read')}, output {total('output')} — {len(held)} of {len(last)} "
                    f"spawn{'s' if len(last) != 1 else ''} recorded")
-    timed = [r["seconds"] for r in held.values() if isinstance(r.get("seconds"), int)] if held else []
+    timed = [r["seconds"] for r in held.values() if whole_count(r.get("seconds"))]
     if timed:  # informational: no rule, gate or decision reads it
         out.append(f"- Worker time (informational): {sum(timed)} s summed over {len(timed)} of {len(last)} "
                    f"spawns from the host's timestamps; parallel spawns overlap, so it is not elapsed time")
@@ -1075,35 +1441,31 @@ def plan_governed(plan: Path) -> bool:
         return False
 
 
-def per_increment_lines(plan: Path, rows: list[dict]) -> list[str]:
+def per_increment_lines(log: Ledger, ledger: Ledger) -> list[str]:
     """`--log --per-increment`: spawns, rework spawns and token sums by increment, from
     the spawn log's `unit` and `increments` and the token ledger. A spawn naming
     several increments is counted under their group, never split by a guess."""
-    ledger = token_ledger(plan)
-    held = {}
-    for line in ledger.read_text(encoding="utf-8").splitlines() if ledger.is_file() else []:
-        try:
-            r = json.loads(line)
-            held[r["spawn_id"]] = r
-        except (ValueError, KeyError, TypeError):
-            continue
-    last = {r["spawn_id"]: r for r in rows if r.get("spawn_id") and not r.get("direct")}
+    held = usage_rows(ledger)
+    last = {sid: r for sid, r in log.unique.items() if not r.get("direct")}
     groups: dict[str, dict] = {}
     for sid, r in last.items():
-        key = (f"{r.get('unit')} {','.join(map(str, r.get('increments', [])))}"
-               if r.get("increments") else "no increment named")
-        g = groups.setdefault(key, {"spawns": 0, "rework": 0, "roles": {}, "tok": {k: 0 for k in COUNTS}, "unrec": 0, "missing": set()})
+        ids = r.get("increments")
+        key = (f"{r.get('unit')} {','.join(map(str, ids))}"
+               if isinstance(ids, list) and ids else "no increment named")
+        g = groups.setdefault(key, {"spawns": 0, "rework": 0, "roles": {}, "tok": {}, "unrec": 0, "missing": set()})
         g["spawns"] += 1
-        g["roles"][r["role"]] = g["roles"].get(r["role"], 0) + 1
-        if r.get("kind") in ("fix", "amend", "recheck", "recheck-wide"):
+        role = r.get("role") or NR
+        g["roles"][role] = g["roles"].get(role, 0) + 1
+        kind = r.get("kind")
+        if isinstance(kind, str) and {"fix", "amend", "recheck", "recheck-wide"}.intersection(kind.split(",")):
             g["rework"] += 1
         t = held.get(sid)
         if not t:
             g["unrec"] += 1
             continue
         for k in COUNTS:
-            if isinstance(t.get(k), int) and not isinstance(t.get(k), bool):
-                g["tok"][k] += t[k]
+            if whole_count(t.get(k)):
+                g["tok"][k] = g["tok"].get(k, 0) + t[k]
             else:
                 g["missing"].add(k)     # an unavailable count is not a zero
     out = ["Per increment (from the spawn log and the token ledger):"]
@@ -1111,49 +1473,97 @@ def per_increment_lines(plan: Path, rows: list[dict]) -> list[str]:
         roles = ", ".join(f"{k}×{v}" for k, v in sorted(g["roles"].items()))
         t = g["tok"]
         def cell(k):
-            if g["unrec"] == g["spawns"]:
+            if k not in t:
                 return "unavailable"
             return f"{t[k]}" + (" (partial: a spawn's count is missing)" if k in g["missing"] or g["unrec"] else "")
         out.append(f"- {key}: {g['spawns']} spawn(s) ({roles}), rework {g['rework']}; input {cell('input')}, "
                    f"cache write {cell('cache_write')}, cache read {cell('cache_read')}, output {cell('output')}"
                    + (f"; {g['unrec']} of {g['spawns']} spawn(s) with no ledger row" if g["unrec"] else ""))
     try:   # the wall-clock span the log can show, apart from summed worker time
-        ends = [(datetime.datetime.fromisoformat(r["at"]),
-                 datetime.timedelta(seconds=held.get(k, {}).get("seconds", 0)
-                                    if isinstance(held.get(k, {}).get("seconds", 0), int) else 0))
-                for k, r in last.items()]
-        if len(ends) > 1:
-            span = int((max(a + d for a, d in ends) - min(a for a, _ in ends)).total_seconds())
-            out.append(f"- Span of the log (informational): {span} s from the first composition to the last recorded "
-                       f"worker end, lead waiting included; token counts are context processed, not cost: cache reads "
+        starts = {sid: log_time(r["at"]) for sid, r in last.items()}
+        if len(starts) > 1:
+            ends = [start + datetime.timedelta(seconds=seconds) for sid, start in starts.items()
+                    if whole_count(seconds := held.get(sid, {}).get("seconds"))]
+            span = int((max([*starts.values(), *ends]) - min(starts.values())).total_seconds())
+            endpoint = "the last recorded worker end"
+            if len(ends) < len(starts):
+                endpoint = "the last composition or known worker end" if ends else "the last composition"
+                endpoint += f" (partial: durations for {len(ends)} of {len(starts)} spawns)"
+            out.append(f"- Span of the log (informational): {span} s from the first composition to {endpoint}, "
+                       f"lead waiting included; token counts are context processed, not cost: cache reads "
                        f"are not uncached input and no billed cost is computed")
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         pass
     return out
 
 
+def retry_view(cycle, spawn_id: str, ids: list[str]):
+    """Recheck a live grant without letting its own reservation block it."""
+    matches = [(pos, row) for pos, row in enumerate(cycle.spawns, 1) if row.get("spawn_id") == spawn_id]
+    if len(matches) != 1:
+        raise LogError(f"--retry needs one original assignment for {spawn_id}")
+    pos, row = matches[0]
+    if (row.get("increments") != ids or any(cycle.spawn_row(n) is not row for n in ids)
+            or {n for n, i, *_ in cycle._reservations() if i == pos} != set(ids)):
+        raise LogError(f"--retry needs the original live assignment for {spawn_id}")
+    # Other lane closures bind the position as well as the contents of a row.
+    # Leave their positions intact. The locked writer still checks the entire
+    # composition against the original ledger before releasing any output.
+    view = copy(cycle)
+    view.spawns = cycle.spawns.copy()
+    view.spawns[pos - 1] = {}
+    return view, row
+
+
+def group_offer(cycle, rec: dict, retry: bool) -> str:
+    if not retry:
+        return cycle.offer_group(rec)
+    sid = rec["spawn_id"]
+    if not any(r.get("spawn_id") == sid and "precheck_basis" in r for r in cycle.spawns):
+        return ""  # never add an offer to a brief that had none
+    try:
+        view, original = retry_view(cycle, sid, list(map(str, rec["increments"])))
+        # Recompute the proof with the original dirty paths. Publishing the
+        # log or brief can itself have changed the checkout's status.
+        basis = view.offer_group(original)
+    except Exception as exc:
+        raise LogError(f"cannot revalidate grouped assignment {sid}: {exc}") from exc
+    if not basis or basis != original["precheck_basis"]:
+        raise LogError(f"--retry grouped precheck inputs changed for {sid}")
+    return basis
+
+
 def governed_dispatch(plan: Path, unit: str, increments: str, role: str, kind: str,
-                      alone: str, security_path: bool, first_case: int | None = None):
+                      alone: str, security_path: bool, first_case: int | None = None, retry_id: str = ""):
     """(approved rows, consequential, trust reasons, cycle), read from the cycle state
     `cycle.py` schedules from. Only a brief that names plan increments is plan
     work: a contained-lane defect or a mechanical fix names none and needs only
     its cause, boundary and evidence (`specify.implementation-readiness`)."""
-    if role not in ("implementer", "tester") or not increments or not plan.is_file():
+    if role not in ("implementer", "tester") or not increments:
         return [], False, [], None
     try:
         cy = _load("cypress_cycle", "cycle.py")
         if "/" in unit or unit in (".", ".."):
             raise ValueError("--unit must be a single directory name")
+        approval = plan.resolve().parent / unit / "spec-scope.json"
+        scoped = approval.exists() or approval.is_symlink()
+        if not plan.is_file() and not scoped:
+            return [], False, [], None
         raw = plan.read_text(encoding="utf-8")
         try:
             c = cy.Cycle(plan, unit, plan_text=raw)
         except Exception:
+            if scoped:
+                raise
             # An old plan can still supply an advisory brief without a
             # usable cycle. Never fall back past a readiness floor.
             gl, _ = cy.grill_lint()
-            if cy.design_floor(gl, gl.sections(gl.strip_comments(raw))) is not None:
+            sections = gl.sections(gl.strip_comments(raw))
+            if ((hasattr(gl, "plan_floors") and gl.plan_floors(sections.get(0, "")))
+                    or cy.design_floor(gl, sections) is not None or cy.SHEET_RE.search(sections.get(0, ""))):
                 raise
             return [], False, [], None
+        scope = c.checked_scope()
         if c.design_floor is None:
             return [], False, [], c
         nums = list(dict.fromkeys(x.strip() for x in increments.split(",") if x.strip()))
@@ -1164,6 +1574,8 @@ def governed_dispatch(plan: Path, unit: str, increments: str, role: str, kind: s
         greens = {g for n in nums for g in c.own_greens.get(n, [])}
         if kind == "merged":
             nums = sorted(set(nums) | greens, key=c.order.get)
+        if scope and any(n not in scope["rows"] for n in nums):
+            raise ValueError("brief names work outside the approved scope")
         governed = [n for n in nums if c.governed(n)]
         if not governed:
             return [], False, [], c
@@ -1171,13 +1583,35 @@ def governed_dispatch(plan: Path, unit: str, increments: str, role: str, kind: s
         trust = [reason for reason in trust_reasons(affected, cycle=c)
                  if reason != "the plant marks no trust path, so the doubt is read as one"]
         consequential = bool(trust or security_path or alone or "trust" in kind.split(","))
+        if retry_id and (first_case is not None or scope):
+            c, _ = retry_view(c, retry_id, nums)
         state = c.state()
-        holds = state[0]
+        holds, flight, ready = state[0], state[3], state[5]
+        repair = (role == "implementer" and "fix" in kind.split(",")) or (role == "tester" and kind == "amend")
         out = []
         for n in governed:
             why = c.design_hold(n) or (holds.get(n, "") if holds.get(n, "").startswith("design readiness:") else "")
             if why:
                 raise ValueError(f"increment {n}: {why}")
+            if not repair:
+                if n in holds:
+                    raise ValueError(f"increment {n}: {holds[n]}")
+                if scope:
+                    phase = c.phase[n]
+                    if kind == "merged":
+                        eligible = (phase == "RED" and c.test_owner(n) == "merged" and n in ready["RED"]
+                                    or n in greens and any(r in ready["RED"] and c.test_owner(r) == "merged"
+                                                           and n in c.own_greens[r] for r in nums if r in c.own_greens))
+                    else:
+                        eligible = phase == ("RED" if role == "tester" else "GREEN") and n in ready[phase]
+                    if not eligible:
+                        raise ValueError(f"increment {n} is not ready for this writer. Check cycle.py --next")
+                elif kind != "merged" and any(c.governed(d) and c.phase[d] == "GREEN"
+                                               and not c.satisfied(d, n) for d in c.deps[n]):
+                    raise ValueError(f"increment {n} needs a landed, accepted dependency")
+            elif scope and (n in flight or c.lane_conflict([n], c.write_lanes(flight))
+                            or any(not c.satisfied(d, n, holds) for d in c.deps[n])):
+                raise ValueError(f"increment {n}: reconcile live writers and prerequisites before repair")
             risk, digest, basis = c.design_basis(n)
             if consequential and risk != "consequential":
                 raise ValueError(f"increment {n}: trust/concurrency work needs consequential design and an independent challenge")
@@ -1191,7 +1625,171 @@ def governed_dispatch(plan: Path, unit: str, increments: str, role: str, kind: s
         raise SystemExit(f"brief: design readiness refused: {e}") from None
 
 
+def review_scope(row: dict):
+    """Match one key per assigned increment. Only wholly unscoped rows get the legacy rule."""
+    unit, ids, revision = row.get("unit"), row.get("increments"), row.get("review_revision", "")
+    if unit in ("", None) and ids in ([], None) and revision in ("", None):
+        return [None]
+    if (not isinstance(unit, str) or not unit.strip() or not isinstance(ids, list)
+            or not isinstance(revision, str)):
+        return []
+    nums = [re.sub(r"^0+(?=[0-9])", "", str(n)) for n in ids]
+    if not all(re.fullmatch(r"[1-9][0-9]*(?:[a-z][a-z0-9]*)?", n) for n in nums):
+        return []
+    return [(unit, n, revision) for n in nums]
+
+
+def trust_kind(role: str, kind: str) -> str:
+    """Explicit assignments also survive in older scoped rows carrying only kind."""
+    name = {"implementer": "trust", "tester": "red-trust", "reviewer": "first-trust"}.get(role)
+    return name if name and isinstance(kind, str) and name in kind.split(",") else ""
+
+
+def trust_label(kind: str, security_path: bool) -> list[str]:
+    if kind:
+        return ["--kind " + kind]
+    return ["security path"] if security_path else []
+
+
+def remember_trust(required: dict, row: dict, scope) -> list:
+    """Persist each obligation by unit and increment, across review revisions."""
+    kind = trust_kind(row["role"], row.get("kind", ""))
+    trust = row.get("trust") or trust_label(kind, row.get("security_path", False))
+    scoped = row.get("trust_by_increment", {})
+    for key in scope:
+        if key and (reason := trust or scoped.get(key[1])):
+            required[key[:2]] = reason
+    return trust
+
+
+def review_evidence(a, reviewed: list, direct: dict, cycle, declared: str):
+    """Return all reviewed paths, whole and partial claims for the log, and
+    the evidence used to choose effort and warn for this entire review."""
+    ids = a.increments.split(",") if a.increments else []
+    planned = {n: cycle.tokens.get(n, []) for n in ids} if cycle else {}
+    paths = sorted(set(reviewed).union(*planned.values()))
+    claims = trust_claims(paths)
+    for row in (r for rows in direct.values() for r in rows):
+        if row.get("requires_security", bool(row.get("owner_order"))) and row["file"] not in claims:
+            claims.append(row["file"])
+
+    # Keep whole-review evidence intact. A claim inferred only from the
+    # plan must not create an obligation on unclaimed siblings in a batch.
+    explicit = trust_label(declared, a.security_path)
+    if claims and len(ids) > 1 and not (explicit or direct or set(claims).intersection(reviewed)):
+        scoped = {n: [p for p in files if p in claims] for n, files in planned.items()}
+        if not all(scoped.values()):
+            return paths, [], {n: ps for n, ps in scoped.items() if ps}, claims
+    if claims or explicit or not ids:
+        return paths, claims, {}, claims or explicit
+
+    # An author or prior review can establish trust even on a clean tree.
+    # Leave it on its original rows so a grouped review cannot widen it.
+    required = {}
+    for row in read_log(Path(a.plan)):
+        if a.retry and row["spawn_id"] == a.spawn_id:
+            break
+        if row.get("role") in ("implementer", "tester", "reviewer"):
+            remember_trust(required, row, review_scope(row))
+    inherited = sorted({str(p) for n in ids for p in required.get((a.unit, n), [])})
+    return paths, [], {}, inherited
+
+
+def review_blocks(log: Ledger, settled=()) -> list[str]:
+    """Requests in issue order only. Cycle owns the returned verdict on each revision."""
+    security, named, reviewer, latest = {}, {}, 0, {}
+    # A repeated legacy row is the same dispatch, not a later request.
+    rows = {i: r for i, r in log.rows.items() if log.unique.get(r["spawn_id"], r) is r}
+    for i, row in rows.items():
+        if row.get("direct"):
+            continue
+        if row.get("role") == "reviewer":
+            latest.update((key[:2], i) for key in review_scope(row) if key)
+        if row["spawn_id"] in log.ambiguous:
+            continue
+        if row.get("role") == "security" and (scope := review_scope(row)):
+            security[None] = i   # the old order-only check for unscoped reviews
+            for key in scope:
+                security[key] = i
+        if row.get("role") == "reviewer":
+            reviewer = i
+            ids = row.get("reviews_direct", [])
+            if isinstance(ids, list):
+                named.update((sid, i) for sid in ids if isinstance(sid, str))
+
+    blocks, required = [], {}
+    for i, row in rows.items():
+        sid = row["spawn_id"]
+        if row.get("direct"):
+            # Only ordinary edits predating named review can use any later reviewer.
+            last = named.get(sid, 0) if row.get("named_review") or row.get("owner_order") else reviewer
+            if last <= i or (sid in log.ambiguous and sid not in settled):
+                blocks.append(f"{sid} is a direct edit of {row.get('file', 'a file')} and no reviewer spawn "
+                              f"follows it with --reviews-direct {sid} (tiers.direct-execution)")
+            continue
+        role = row.get("role")
+        if role not in ("implementer", "tester", "reviewer"):
+            continue
+        scope = review_scope(row)
+        trust = remember_trust(required, row, scope)
+        if role != "reviewer":
+            continue  # only a review starts the request ordering check
+        # A later review of an increment replaces this one's request for it.
+        owed = [key for key in scope if (not key or latest[key[:2]] == i)
+                and (trust or (key and key[:2] in required))]
+        missing = [key for key in owed if security.get(key, 0) <= i]
+        if missing or (trust and not scope):
+            paths = trust or required[missing[0][:2]]
+            label = ", ".join(map(str, paths)) if isinstance(paths, list) else str(paths)
+            detail = ""
+            if not scope:
+                detail = " (invalid review scope)"
+            elif missing[0]:
+                unit, _, rev = missing[0]
+                detail = f" for unit {unit}, increments {','.join(k[1] for k in missing)}, revision {rev or 'unspecified'}"
+            blocks.append(f"{sid} reviewed trust-path files ({label}) and no "
+                          f"security spawn follows it{detail} in the spawn log (test-first.security-path)")
+        elif owed and sid not in log.ambiguous:
+            requests = dict.fromkeys(log.rows[security[k]]["spawn_id"] for k in owed)
+            print(f"Security requested for {sid} by {', '.join(requests)} (order only; verdict checked separately by cycle.py)")
+    return blocks
+
+
+def report_log(plan: Path, per_increment: bool) -> int:
+    log, ledger = read_logs(plan)
+    if not log.rows and not log.errors:
+        print(f"brief: no spawns logged at {log.path}", file=sys.stderr)
+        return 1
+    blocks = [f"{log.path.name} {error}; reconcile before attribution" for error in log.errors]
+    settled = reconciled(plan, log, ledger)
+    for ordinal, (i, r) in enumerate(log.rows.items(), 1):
+        sid = r["spawn_id"]
+        print(f"- {sid} — produced_by: {r.get('role', NR)} — route: {r.get('route', NR)}"
+              + (f" — effort: {r['effort']}" if r.get("effort") else "")
+              + (f" — role-emulated ({r['emulated']})" if r.get("emulated") else "")
+              + (f" — ambiguous ID, row {ordinal} ({log.path.name} line {i}), task: {r.get('task', NR)!r}"
+                 f", unit: {r.get('unit', NR)}, increments: {r.get('increments', NR)}, "
+                 f"revision: {r.get('review_revision', NR)}" if sid in log.ambiguous else ""))
+    for source in (log, ledger):
+        for sid in sorted(source.ambiguous - settled.keys()):
+            blocks.append(f"ambiguous spawn_id {sid} in {source.path.name}; check each occurrence's handback, "
+                          f"then run brief.py --reconcile {sid} --evidence REF (with the same --plan)")
+    for sid, evidence in sorted(settled.items()):
+        print(f"- reconciled collision {sid}: {evidence}")
+    if log.errors or log.ambiguous or ledger.ambiguous:
+        print("Metrics below exclude ambiguous records.")
+    blocks.extend(review_blocks(log, settled))
+    print("\n".join(metrics_lines(log, ledger)))
+    if per_increment:
+        print("\n".join(per_increment_lines(log, ledger)))
+    for reason in blocks:
+        print(f"BLOCK: {reason}", file=sys.stderr)
+    return int(bool(blocks))
+
+
 def main() -> int:
+    if "--reconcile" in sys.argv[1:]:
+        return reconcile(sys.argv[1:])
     if "--route-check" in sys.argv[1:]:
         return route_check(sys.argv[1:])
     if "--files" in sys.argv[1:]:
@@ -1207,37 +1805,12 @@ def main() -> int:
         lp.add_argument("--log", action="store_true")
         lp.add_argument("--per-increment", action="store_true")
         lp.add_argument("--plan", default=str(GRAPH / "plans" / "grill.md"))
-        rows = read_log(Path(lp.parse_args().plan))
-        last = {r["spawn_id"]: r for r in rows if r.get("spawn_id")}
-        for r in last.values():
-            print(f"- {r['spawn_id']} — produced_by: {r['role']} — route: {r['route']}"
-                  + (f" — effort: {r['effort']}" if r.get("effort") else "")
-                  + (f" — role-emulated ({r['emulated']})" if r.get("emulated") else ""))
-        if not last:
-            print(f"brief: no spawns logged at {spawn_log(Path(lp.parse_args().plan))}", file=sys.stderr)
-            return 1
-        print("\n".join(metrics_lines(Path(lp.parse_args().plan), rows)))
-        if lp.parse_args().per_increment:
-            print("\n".join(per_increment_lines(Path(lp.parse_args().plan), rows)))
-        owed = [r for i, r in enumerate(rows) if r.get("role") == "reviewer" and r.get("trust")
-                and not any(x.get("role") == "security" for x in rows[i + 1:])]
-        # Older ordinary rows predate explicit review IDs. Never grandfather an
-        # owner order as a review waiver, including on an upgraded plant.
-        unreviewed = [r for i, r in enumerate(rows) if r.get("direct")
-                      and not any(x.get("role") == "reviewer" and (
-                          r["spawn_id"] in x.get("reviews_direct", []) or
-                          not (r.get("named_review") or r.get("owner_order")))
-                          for x in rows[i + 1:])]
-        for r in unreviewed:
-            print(f"BLOCK: {r['spawn_id']} is a direct edit of {r.get('file', 'a file')} and no reviewer spawn "
-                  f"follows it with --reviews-direct {r['spawn_id']} (tiers.direct-execution)", file=sys.stderr)
-        for r in owed:
-            print(f"BLOCK: {r['spawn_id']} reviewed trust-path files ({', '.join(r['trust'])}) and no "
-                  f"security spawn follows it in the spawn log (test-first.security-path)", file=sys.stderr)
-        return 1 if owed or unreviewed else 0
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+        args = lp.parse_args()
+        return report_log(Path(args.plan), args.per_increment)
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], allow_abbrev=False)
     ap.add_argument("--role", required=True)
     ap.add_argument("--spawn-id", required=True)
+    ap.add_argument("--retry", action="store_true", help="recover an identical brief without issuing a new spawn")
     ap.add_argument("--task", required=True, help="the exact task line the worker routes")
     ap.add_argument("--route", required=True, help="the agent-lint --route line, or the override rationale")
     ap.add_argument("--effort", default="", help="the effort verbatim, instead of --kind")
@@ -1261,10 +1834,13 @@ def main() -> int:
                     help="why a tester is needed on an increment with no planned RED")
     ap.add_argument("--reviews-direct", default="", metavar="ID[,ID]",
                     help="reviewer only: direct edit IDs covered by this review")
-    ap.add_argument("--revision", default="", help="exact reviewed commit or tree fingerprint; post-implementation review")
+    ap.add_argument("--revision", default="", help="full reviewed commit ID or exact staged tree ID from git write-tree")
     ap.add_argument("--first-case", type=int, metavar="ITEM",
                     help="before editing, trace this settled Acceptance bullet (1-based) on one ready GREEN")
     a = ap.parse_args()
+    if (not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9._-]*", a.spawn_id)
+            or re.fullmatch(r"direct\.[0-9]+", a.spawn_id)):
+        ap.error("--spawn-id needs one identifier (letters, digits, dot, underscore or dash); direct.N is reserved")
     if a.increments:
         a.increments = ",".join(re.sub(r"^0+(?=\d)", "", n.strip()) for n in a.increments.split(","))
     if a.first_case is not None and (a.role != "implementer" or a.kind != "increment"
@@ -1316,33 +1892,43 @@ def main() -> int:
     if "{{" in graph + comp:
         print("brief: a bootstrap slot this tool does not fill is left in the template", file=sys.stderr)
         return 2
-    clash = [r for r in read_log(Path(a.plan))
-             if r.get("spawn_id") == a.spawn_id and r.get("role") != a.role]
-    if clash:
-        print(f"brief: spawn_id {a.spawn_id} is already logged for role {clash[-1]['role']!r}; "
-              f"mint a new one (delegation.tracing)", file=sys.stderr)
-        return 2
-    reviewed = changed_paths(plant, part) if a.role == "reviewer" else []
+    request = dict(vars(a), retry=False, part=part, plan=str(Path(a.plan).resolve()),
+                   out=str(Path(a.out).absolute()) if a.out else "")
+    reviewed = changed_paths(plant, a.task + "\n" + part) if a.role == "reviewer" else []
     direct = {}
     if a.reviews_direct:
-        logged = {r["spawn_id"]: r for r in read_log(Path(a.plan)) if r.get("direct")}
+        log, tokens = read_logs(Path(a.plan))
+        settled = reconciled(Path(a.plan), log, tokens)
+        logged = {sid: [r] for sid, r in log.unique.items() if r.get("direct")}
+        for r in log.rows.values():   # a reconciled collision: review every direct edit under it
+            if r.get("direct") and r["spawn_id"] in log.ambiguous and r["spawn_id"] in settled:
+                logged.setdefault(r["spawn_id"], []).append(r)
         for key in a.reviews_direct.split(","):
             key = key.strip()
+            if key in log.ambiguous and key not in settled:
+                raise LogError(f"ambiguous direct ID {key}; reconcile before review")
             if a.role != "reviewer" or key not in logged or key in direct:
                 print("brief: --reviews-direct requires a reviewer and distinct logged direct IDs", file=sys.stderr)
                 return 2
             direct[key] = logged[key]
-        reviewed = sorted(set(reviewed).union(r["file"] for r in direct.values()))
-    trust = trust_claims(reviewed) if a.role == "reviewer" else []
-    for r in direct.values():
-        if r.get("requires_security", bool(r.get("owner_order"))) and r["file"] not in trust:
-            trust.append(r["file"])
-    if trust:
-        print(f"brief: SECURITY PASS REQUIRED after this review: {', '.join(trust)}", file=sys.stderr)
+        reviewed = sorted(set(reviewed).union(r["file"] for rows in direct.values() for r in rows))
+    declared = trust_kind(a.role, a.kind)
+    trust, scoped_trust, review_trust = [], {}, []
     merged = []
     try:
         design, consequential, design_trust, cycle = governed_dispatch(
-            Path(a.plan), a.unit, a.increments, a.role, a.kind, a.alone, a.security_path, a.first_case)
+            Path(a.plan), a.unit, a.increments, a.role, a.kind, a.alone, a.security_path, a.first_case,
+            retry_id=a.spawn_id if a.retry else "")
+        sheet = a.increments and a.unit and a.role in ("tester", "implementer", "reviewer", "security")
+        if sheet and cycle is None:
+            try:
+                cycle = _load("cypress_cycle", "cycle.py").Cycle(Path(a.plan), a.unit)
+            except Exception:
+                pass  # Advisory projection and batch notice keep their existing fallbacks.
+        if a.role == "reviewer":
+            reviewed, trust, scoped_trust, review_trust = review_evidence(a, reviewed, direct, cycle, declared)
+            if review_trust:
+                print(f"brief: SECURITY PASS REQUIRED after this review: {', '.join(review_trust)}", file=sys.stderr)
         if a.first_case is not None and not design:
             raise SystemExit("brief: --first-case requires a governed plan increment")
         if design_trust:
@@ -1386,7 +1972,7 @@ def main() -> int:
                 print(f"brief: increment{s} {a.increments} permits --kind merged for mechanical work; "
                       "independent tester selected", file=sys.stderr)
         if not a.effort:
-            a.effort = derive_effort(a.role, a.kind, a.label, a.security_path, trust, header)
+            a.effort = derive_effort(a.role, a.kind, a.label, a.security_path, review_trust, header)
         if consequential and a.role == "implementer":
             # This floor applies even when the caller supplied a low label or
             # a light repair kind. Keep the existing medium implementer cap.
@@ -1399,7 +1985,7 @@ def main() -> int:
     # A review keeps its definition's class unless the tools establish it is off every
     # trust path: the paths it covers are known, the plant marks its trust paths, and
     # the claims were read and name none. Any doubt keeps the stronger class.
-    cheaper_ok = not (trust or a.security_path)
+    cheaper_ok = not (review_trust or a.security_path)
     if a.role == "reviewer" and cheaper_ok:
         try:
             cheaper_ok = bool(reviewed) and not trust_reasons({0: reviewed})
@@ -1438,7 +2024,7 @@ def main() -> int:
             "", "```", payload.rstrip("\n"), "```"]
     if direct:
         out.append("Review each direct edit independently. Return a verdict and evidence per ID.")
-        out.extend(f"- {key}: {r['file']} — {r['task']}" for key, r in direct.items())
+        out.extend(f"- {key}: {r['file']} — {r['task']}" for key, rows in direct.items() for r in rows)
     if merged:
         out += ["", "## One spawn: the test first, then the code", "",
                 f"- write the test increment {', '.join(map(str, cites))} cites and see it fail for the right "
@@ -1463,12 +2049,6 @@ def main() -> int:
                 "Use `cycle.py gate N` or `precheck N` for gates. Rerun on hidden input or environment changes. "
                 f"Other checks: `python3 docs/graph/cycle.py evidence check --unit {a.unit} --command CMD "
                 "--tree --not-by implementer`. Cite only `reuse`. Exclude the actual author for independent checks."]
-    sheet = a.increments and a.unit and a.role in ("tester", "implementer", "reviewer", "security")
-    if sheet and cycle is None:
-        try:
-            cycle = _load("cypress_cycle", "cycle.py").Cycle(plan, a.unit)
-        except Exception:
-            pass  # Advisory projection and batch notice keep their existing fallbacks.
     owed = evidence_owed(plan, a.increments, cycle) if a.increments else []
     if sheet:
         out += build_sheet_section(plan, a.unit, a.increments, a.role, cycle, a.first_case, handback=owed)
@@ -1480,41 +2060,61 @@ def main() -> int:
               "touches or their stack in --task, so the worker loads that expertise "
               "(graph-session-bootstrap.md, Stack expertise)", file=sys.stderr)
     notice = ""
-    if a.increments and not (a.alone or a.security_path or a.role == "security"):
+    if a.increments and not (a.retry or a.alone or a.security_path or a.role == "security"):
         notice = batch_notice(Path(a.plan), a.unit, a.increments, cycle)
         if notice:
             print(f"brief: {notice}", file=sys.stderr)
         if notice.startswith("batch notice skipped"):
             notice = ""
-    log = spawn_log(Path(a.plan))
-    log.parent.mkdir(parents=True, exist_ok=True)
     rec = {"spawn_id": a.spawn_id, "role": a.role, "task": a.task, "route": a.route,
            "effort": a.effort, "emulated": a.emulated, "trust": trust,
-           "brief": a.out, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+           "brief": a.out}
     if direct:
         rec["reviews_direct"] = list(direct)
+    if a.kind or a.increments:
+        rec["kind"] = a.kind  # A cycle-wide amendment is still rework.
     if a.increments:
         # Keep the numeric JSON contract while preserving lettered IDs verbatim.
         ids = (x.strip() for x in a.increments.split(","))
-        rec.update(unit=a.unit, increments=[int(n) if n.isdecimal() else n for n in ids if n], kind=a.kind)
+        rec.update(unit=a.unit, increments=[int(n) if n.isdecimal() else n for n in ids if n])
         if a.role in ("implementer", "tester"):   # the lane baseline cycle.py precheck bounds its scope by
-            try:
-                head = subprocess.run(["git", "-C", str(plant), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30)
-                dirty = changed_paths(plant, "")
-                if head.returncode == 0:
-                    rec["base_head"], rec["base_dirty"] = head.stdout.strip(), dirty
-            except (OSError, subprocess.SubprocessError):
-                pass
+            if hasattr(cycle, "child_baseline") and (baseline := cycle.child_baseline(rec["increments"])):
+                rec.update(baseline)
+            else:
+                try:
+                    head = subprocess.run(["git", "-C", str(plant), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30)
+                    dirty = changed_paths(plant, "")
+                    if head.returncode == 0:
+                        rec["base_head"], rec["base_dirty"] = head.stdout.strip(), dirty
+                except (OSError, subprocess.SubprocessError):
+                    pass
     if a.revision:
         rec["review_revision"] = a.revision
+        if cycle is not None:
+            try:
+                binding = {n: value for n in a.increments.split(",")
+                           if n in cycle.order and (value := cycle._review_inputs(n))}
+            except Exception as exc:
+                raise LogError(f"cannot bind reviewed RED evidence: {exc}") from exc
+            if binding:
+                rec["review_inputs"] = binding
+            try:
+                trees = {n: value for n in a.increments.split(",")
+                         if n in cycle.order and (value := cycle.review_candidate(n, a.revision))}
+            except Exception as exc:
+                raise LogError(f"cannot bind reviewed tree: {exc}") from exc
+            if trees:
+                rec["review_trees"] = trees
     if a.first_case:
         rec["first_case"] = a.first_case
-    if a.security_path:
+    if a.security_path or declared:
         rec["security_path"] = True
+    if scoped_trust:
+        rec["trust_by_increment"] = scoped_trust
     if design:
         rec["design"] = {str(n): digest for n, _risk, digest, *_ in design}
     if (a.role == "implementer" and a.kind == "increment" and not a.first_case and "," in a.increments
-            and a.spawn_id and hasattr(cycle, "offer_group") and (basis := cycle.offer_group(rec))):
+            and a.spawn_id and hasattr(cycle, "offer_group") and (basis := group_offer(cycle, rec, a.retry))):
         rec["precheck_basis"] = basis
         ids = ",".join(map(str, rec["increments"]))
         out += ["", f"Before handback: `python3 docs/graph/cycle.py precheck {ids} --unit {shlex.quote(a.unit)}"
@@ -1526,19 +2126,26 @@ def main() -> int:
         rec["merged"] = rec["increments"]
     if routed:
         rec["route_fp"], rec["route_load"] = routed
-    with open(log, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    body = "\n".join(out) + "\n"
+    # The log and output file themselves can change git status and readiness.
+    # A retry keeps the original lane baseline and logged batch notice.
+    composition = json.dumps([request, body], sort_keys=True).encode()
+    rec["composition_sha256"] = hashlib.sha256(composition).hexdigest()
+    record_spawn(plan, rec, body, a.retry, expected_rows=len(cycle.spawns) if design else None,
+                 decision=cycle if design else None)
     if a.out:
         dest = Path(a.out)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text("\n".join(out) + "\n", encoding="utf-8")
         print(f"You are `{a.role}`, a CYPRESS specialist. spawn_id: {a.spawn_id}\n"
               f"Read your brief at {dest} whole before anything else and follow it: it holds\n"
               f"your task line, the graph discipline and the handback contract.")
         return 0
-    print("\n".join(out))
+    print(body, end="")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (LogError, OSError) as e:
+        print(f"brief: {e}", file=sys.stderr)
+        sys.exit(2)

@@ -220,6 +220,27 @@ printf '{"schema": "cypress.coverage/1", "collections": "nope"}\n' > "$p/.cypres
 ga "$p"; rc_is 2 "a malformed record did not exit 2"
 }
 
+# A merge of two answers must never silently discard the first one.
+scn_record_identity() {
+  local p="$TMP/identity" key
+  fixture renamed "$p"
+  cp "$p/.cypress/coverage.json" "$TMP/intact"
+  for key in collections agents experts needs; do
+    cp "$TMP/intact" "$p/.cypress/coverage.json"
+    patch_record "$p" 'rows = r[sys.argv[3]]
+if not rows: rows.append({"name": "claims-expert"})
+rows.insert(0, dict(rows[0], reason="Retain this earlier decision"))' "$key"
+    cp "$p/.cypress/coverage.json" "$TMP/conflict"
+    ga "$p" --plan --after-graft
+    rc_is 2 "planning collapsed two $key answers"
+    has "duplicate.*$key" "the conflict did not name the affected rows"
+    cmp "$TMP/conflict" "$p/.cypress/coverage.json" || fail "planning lost a $key decision"
+    ga "$p"; rc_is 2 "lint silently chose between $key answers"
+  done
+  cp "$TMP/intact" "$p/.cypress/coverage.json"
+  ga "$p"; rc_is 0 "the repaired record failed"
+}
+
 # absent_gfm <dir> [python on `it`]: the renamed all-ABSENT plant with one
 # honest ABSENT framework row `it`, edited by the python before it is stored.
 absent_gfm() {
@@ -477,6 +498,18 @@ assert not bad, f"the seed's own roster fails the rule the audit applies: {bad}"
 PY
 rm -f "$p/docs/graph/agents/20-ordered-expert.md" "$p/.claude/agents/20-ordered-expert.md"
 # 24. a stamp with no projection paths must not pass every registration check
+cp "$p/.cypress/seed.json" "$TMP/valid-stamp"
+for state in empty unusable partial; do
+  cp "$TMP/valid-stamp" "$p/.cypress/seed.json"
+  patch_record "$p" 's = plant/".cypress/seed.json"; d = json.loads(s.read_text())
+if sys.argv[3] == "partial": d["tools"] += " opencode"
+else: d["agent_projections"] = [] if sys.argv[3] == "empty" else [{}]
+s.write_text(json.dumps(d))' "$state"
+  ga "$p" --agents
+  has "STALE        .cypress/seed.json" "a $state projection list silently passed registration"
+done
+cp "$TMP/valid-stamp" "$p/.cypress/seed.json"
+ga "$p" --agents; lacks "STALE        .cypress/seed.json" "a restored projection list stayed stale"
 patch_record "$p" 's = plant/".cypress/seed.json"; d = json.loads(s.read_text())
 d.pop("agent_projections", None); s.write_text(json.dumps(d, indent=2) + "\n")'
 ga "$p" --agents; has "STALE        .cypress/seed.json" "a stamp recording no projection paths silently passed every expert"
@@ -1007,10 +1040,8 @@ has "no declaration is left for the coverage to be about" "a row absented every 
 }
 
 scn_x382() {
-# X382 SESSION_RECORD_FORM_IS_NOT_A_SCAFFOLD
-# Asserts SPEC-0005 SESSION_RECORD_FORM_IS_NOT_A_SCAFFOLD: the placed
-# session-record form is a form (excluded by name), so an ABSENT plans/ row
-# passes; an untouched seed scaffold without such a name is still named.
+# SPEC-0005 excludes the placed form by name. Rollback is the ordinary scaffold control.
+local contract="X382 SESSION_RECORD_FORM_IS_NOT_A_SCAFFOLD"
 local d="$TMP/x382" form="docs/graph/plans/sessions/_session-record.template.md"
 fixture absent "$d"
 unfill "$d"
@@ -1021,10 +1052,10 @@ cmp -s "$d/$form" "$ROOT/templates/docs/plans/sessions/_session-record.template.
 mv "$d/docs/graph/runbooks/rollback.unfilled.md" "$d/docs/graph/runbooks/rollback.md" \
     || fail "X382: runbooks/rollback.md was not renamed, so it cannot be put back"
 ga "$d"
-has "CONTRADICTED collection runbooks/rollback.md" "X382: an untouched rollback.md scaffold in an ABSENT row was not named"
-has "still carries the seed's unfilled scaffold (rollback.md)" "X382: an untouched rollback.md scaffold in an ABSENT row was not named"
-lacks "_session-record.template.md" "X382: the session-record form was read as an unfilled scaffold of the ABSENT plans/ row"
-lacks "collection plans/" "X382: the session-record form was read as an unfilled scaffold of the ABSENT plans/ row"
+has "CONTRADICTED collection runbooks/rollback[.]md" "$contract: the untouched rollback.md did not contradict its ABSENT row"
+has "still carries the seed's unfilled scaffold (rollback[.]md)" "$contract: rollback.md was not identified as an unfilled scaffold"
+lacks "_session-record[.]template[.]md" "$contract: the audit reported the session-record form"
+lacks "collection plans/" "$contract: the audit rejected the ABSENT plans/ row"
 }
 
 # $1 = file, $2 = a word the leaf is about. A leaf that states a fact.
@@ -1638,7 +1669,7 @@ fi
 
 # --- main: one scenario per line, run under the gate pool ---
 SCN="$TMP/scenarios"
-for s in scn_shared scn_handoff scn_s9 scn_absent scn_staff scn_nostaff scn_dflt scn_rows \
+for s in scn_shared scn_handoff scn_s9 scn_record_identity scn_absent scn_staff scn_nostaff scn_dflt scn_rows \
          scn_copy scn_x28 scn_x31 scn_x32 scn_x33 scn_x34 scn_x35 scn_x38 \
          scn_x39 scn_x40 scn_x41 scn_x42 scn_x43 scn_x44 scn_x45 scn_rawbase \
          scn_x58 scn_x61 scn_x62x63 scn_x64 scn_x65 scn_x68 scn_x382 scn_walk \

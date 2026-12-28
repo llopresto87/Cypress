@@ -38,7 +38,7 @@ seed_tree() {
 # assert_shared_kernel DIR LABEL: exactly one of CLAUDE.md/AGENTS.md is a
 # symlink, its target a bare sibling basename, and both resolve to equal bytes.
 assert_shared_kernel() {
-    local d="$1" label="$2" links=0 k tgt
+    local d="$1" label="$2 ONE_KERNEL_BODY" links=0 k tgt
     [[ -e "$d/CLAUDE.md" && -e "$d/AGENTS.md" ]] || fail "$label: CLAUDE.md or AGENTS.md missing"
     [[ -L "$d/CLAUDE.md" ]] && links=$((links + 1))
     [[ -L "$d/AGENTS.md" ]] && links=$((links + 1))
@@ -74,7 +74,7 @@ echo "K1/K4/K6: one real kernel body + one project-local symlink, byte-identical
 SENTINEL_K2="CYPRESS-KERNEL-SENTINEL-K2-$$"
 printf '\n%s\n' "$SENTINEL_K2" >> "$SEEDCOPY/core/AGENTS.md"
 grep -q "$SENTINEL_K2" "$T/CLAUDE.md" "$T/AGENTS.md" 2>/dev/null \
-    && fail "K2 VIOLATED — copy mode did not isolate the plant: a seed kernel edit after install reached the plant"
+    && fail "K2 COPY_MODE_ISOLATES: a seed kernel edit after --copy reached the plant"
 echo "K2: --copy isolates the plant from a later seed kernel edit — OK"
 
 # --- K3 ----------------------------------------------------------------
@@ -114,6 +114,15 @@ echo "K5: install order (claude-code<->prime-agent) does not change kernel seman
 # clone gains two commits (an earlier body, then the current one). Each case
 # prints its own result.
 # Rows of the plant's adopted-instructions.md naming a backup, or nothing.
+# Detached Git maintenance can still be writing .git/objects when the
+# EXIT trap removes the fixture. Restrict these options to disposable repos.
+kgit() {
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git \
+        -c maintenance.auto=false -c gc.auto=0 \
+        -c user.name=fixture -c user.email=fixture@example.invalid \
+        -c init.defaultBranch=main -c commit.gpgsign=false -c tag.gpgsign=false "$@"
+}
+
 k7_rows_for() {  # $1 plant, $2 backup basename
     local note="$1/docs/graph/plans/adopted-instructions.md"
     [[ -f "$note" ]] || return 0
@@ -139,11 +148,11 @@ k7_fixture() {
     local cur="$WORK/k7-current-kernel.md"
     cp "$K7_SEED/core/AGENTS.md" "$cur"
     cp "$K7_PRIOR" "$K7_SEED/core/AGENTS.md"
-    git -C "$K7_SEED" -c user.name=k7 -c user.email=k7@example.invalid \
+    kgit -C "$K7_SEED" -c user.name=k7 -c user.email=k7@example.invalid \
         commit --quiet --no-verify -m "k7: earlier kernel" -- core/AGENTS.md >/dev/null 2>&1 \
         || { echo "fixture: could not commit an earlier kernel in the clone"; return 1; }
     cp "$cur" "$K7_SEED/core/AGENTS.md"
-    git -C "$K7_SEED" -c user.name=k7 -c user.email=k7@example.invalid \
+    kgit -C "$K7_SEED" -c user.name=k7 -c user.email=k7@example.invalid \
         commit --quiet --no-verify -m "k7: current kernel" -- core/AGENTS.md >/dev/null 2>&1 \
         || { echo "fixture: could not commit the current kernel in the clone"; return 1; }
 }
@@ -336,9 +345,6 @@ case_k8_hub_not_composable() {
 # KEPT_KERNEL_IS_NOT_ANNOUNCED_AS_PLACED).
 case_k9_keep_diverged_kernel() {
     local s="$WORK/k9-seed" t="$WORK/k9-plant" v out rc real
-    kgit() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c user.name=fixture \
-        -c user.email=fixture@example.invalid -c init.defaultBranch=main \
-        -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
     mkdir -p "$s" "$t"; seed_tree "$s"
     v="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$s/manifest.json")"
     kgit -C "$s" init -q && kgit -C "$s" add -A && kgit -C "$s" commit -q -m base && kgit -C "$s" tag "v$v" \
@@ -365,9 +371,6 @@ case_k9_keep_diverged_kernel() {
 # project-local symlink (SPEC-0001 KEPT_KERNEL_PAIR_STAYS_TWO_FILES).
 case_k10_keep_diverged_kernel_pair() {
     local s="$WORK/k10-seed" t="$WORK/k10-plant" v out rc f
-    kgit() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c user.name=fixture \
-        -c user.email=fixture@example.invalid -c init.defaultBranch=main \
-        -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
     mkdir -p "$s" "$t"; seed_tree "$s"
     v="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$s/manifest.json")"
     kgit -C "$s" init -q && kgit -C "$s" add -A && kgit -C "$s" commit -q -m base && kgit -C "$s" tag "v$v" \

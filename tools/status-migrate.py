@@ -67,11 +67,17 @@ def has_frontmatter(text: str) -> bool:
     return text.startswith("---\n") and "\n---\n" in text[4:]
 
 
-def frontmatter_has_status(text: str) -> bool:
-    if not has_frontmatter(text):
-        return False
-    end = text.find("\n---\n", 4)
-    return re.search(r"^status:\s*\S", text[4:end], re.M) is not None
+def frontmatter_fields(text: str) -> dict[str, list[str]]:
+    """Top-level declarations, retaining every occurrence for conflict checks."""
+    fields = {}
+    if has_frontmatter(text):
+        for line in text[4:text.index("\n---\n", 4)].split("\n"):
+            if not line or line[0].isspace() or line.startswith("#"):
+                continue
+            key, sep, value = line.partition(":")
+            if sep:
+                fields.setdefault(key.strip(), []).append(value.strip())
+    return fields
 
 
 def adr_status(text: str):
@@ -170,20 +176,14 @@ def map_status(kind: str, raw: str, superseded_by, overrides: dict):
     return None, f"{kind}: '{raw}' needs an owner decision (use --map {kind}:{low}=<new>)"
 
 
-def rewrite(kind: str, text: str, new_status: str, companions: dict, owner, date: str) -> str:
-    lines = [f"status: {new_status}"]
-    if date:
-        # No date is written for a record that holds none: the status lint
-        # names the missing date as owed, which a stamped run date would hide.
-        lines.append(f"status_date: {date}")
-    if owner:
-        lines.append(f"owner: {owner}")
-    for k, v in companions.items():
-        lines.append(f"{k}: {v}")
+def rewrite(kind: str, text: str, additions: dict) -> str:
+    lines = [f"{k}: {v}" for k, v in additions.items()]
     block = "---\n" + "\n".join(lines) + "\n---\n\n"
     if has_frontmatter(text):
         end = text.find("\n---\n", 4)
         head, rest = text[4:end], text[end + 5:]
+        if "status" in additions:
+            head = re.sub(r"^status[ \t]*:[ \t]*$", "", head, count=1, flags=re.M)
         text = "---\n" + head.rstrip("\n") + "\n" + "\n".join(lines) + "\n---\n" + rest
     else:
         text = block + text
@@ -247,11 +247,20 @@ def main() -> int:
             return 2
 
     migrated, skipped, decisions, already = [], [], [], 0
+    writes = {}
     for kind, f in iter_targets(root, kinds):
         text = f.read_text(encoding="utf-8")
-        if frontmatter_has_status(text):
-            already += 1
-            continue
+        fields = frontmatter_fields(text)
+        if "status" in fields:
+            if len(fields["status"]) != 1:
+                decisions.append((kind, f, "multiple frontmatter status fields"))
+                continue
+            if fields["status"][0]:
+                already += 1
+                continue
+            # A single blank placeholder can be filled from the same
+            # authoritative body row as a document with no frontmatter.
+            del fields["status"]
         det = detect(kind if kind in ("adr", "spec") else "spec", text)
         if det is None:
             skipped.append((kind, f, "no status line found"))
@@ -269,16 +278,31 @@ def main() -> int:
             note = f"{note} {more}" if note else more
         if note:
             comp = dict(comp, status_note=note.replace(":", " -"))
-        migrated.append((kind, f, raw, new, comp, owner, date))
+        # A partial migration may already carry some of these facts. A
+        # duplicate would silently replace the first value in the register.
+        additions = {"status": new}
+        if date:
+            additions["status_date"] = date
+        if owner:
+            additions["owner"] = owner
+        additions.update(comp)
+        conflicts = [k for k, v in additions.items() if k in fields and fields[k] != [v]]
+        if conflicts:
+            decisions.append((kind, f, "conflicting frontmatter: " + ", ".join(conflicts)))
+            continue
+        if args.write:
+            writes[f] = (kind, text, {k: v for k, v in additions.items() if k not in fields})
+        has_date = bool(date or any(fields.get("status_date", ())))
+        migrated.append((kind, f, raw, new, comp, has_date))
 
     rel = lambda p: p.relative_to(root).as_posix()
     if migrated:
         print(f"{'kind':14} {'old':34} {'new':12} {'companions':40} file")
-        for kind, f, raw, new, comp, owner, date in migrated:
+        for kind, f, raw, new, comp, has_date in migrated:
             c = ", ".join(f"{k}={v}" for k, v in comp.items()) or "-"
             print(f"{kind:14} {raw[:34]:34} {new:12} {c[:40]:40} {rel(f)}")
-    for kind, f, raw, new, comp, owner, date in migrated:
-        if not date:
+    for kind, f, raw, new, comp, has_date in migrated:
+        if not has_date:
             print(f"  ! {rel(f)}: no status date recorded — status_date is left "
                   f"out and the status lint names it as owed")
     for kind, f, why in decisions:
@@ -290,8 +314,11 @@ def main() -> int:
 
     if not args.write:
         return 1 if migrated else 0
-    for kind, f, raw, new, comp, owner, date in migrated:
-        f.write_text(rewrite(kind, f.read_text(encoding="utf-8"), new, comp, owner, date), encoding="utf-8")
+    for f, (kind, original, additions) in writes.items():
+        if f.read_text(encoding="utf-8") != original:
+            print(f"  !! {rel(f)} changed during migration; rerun before writing it")
+            return 2
+        f.write_text(rewrite(kind, original, additions), encoding="utf-8")
     print(f"status-migrate: wrote {len(migrated)} file(s)")
     return 0
 

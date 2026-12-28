@@ -1,6 +1,6 @@
 # CYPRESS Documentation
 
-Human-readable documentation for the CYPRESS seed system (version 14.0.0).
+Human-readable documentation for the CYPRESS seed system (version 14.1.7).
 
 ## Start here
 
@@ -10,7 +10,10 @@ Human-readable documentation for the CYPRESS seed system (version 14.0.0).
   and a glossary.
 
 - [Upgrading to v14](../INSTALL.md#upgrading-to-v14) covers pending tests,
-  review assignments, permissions and the checks to run before resuming.
+  plan boundaries, index corrections, assignments and permissions.
+- [Checking a whole specification](../DOCUMENTATION.md#checking-a-whole-specification)
+  covers the scope to record before implementation and the tests and
+  reviews required before claiming completion.
 - [Who writes and runs tests](../DOCUMENTATION.md#green-runs-its-own-tests)
   explains when an implementer may take a mechanical test and its fix.
 

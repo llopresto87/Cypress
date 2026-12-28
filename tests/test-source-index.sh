@@ -514,6 +514,10 @@ def x429(base):
         idx["key"]["python"] = "3.0"
         p.index.write_text(json.dumps(idx, sort_keys=True, indent=1) + "\n")
 
+    # The tracked tests stay clean as their directory becomes a separate plant and returns.
+    marker = p.dir / "tests/.cypress/seed.json"
+    arm("nested plant arrives", lambda: write(p.dir, "tests/.cypress/seed.json", "{}\n"))
+    arm("nested plant leaves", lambda: marker.rename(p.dir / ".cypress/retired.json"))
     arm("(a) a new commit", commit_new)
     arm("(b) an uncommitted code edit", lambda: write(p.dir, "src/b.py", "import a\nB = 2\n"))
     arm("(c) a config edit", lambda: write(p.dir, CONFIG_PATH, json.dumps({"exclude": ["tests/u.sh"]}) + "\n"))
@@ -1837,7 +1841,22 @@ def x457(base):
     if t.rc != 0 or MOVED_NONE_LINE not in t.lines():
         problems.append(f"the text view does not print {MOVED_NONE_LINE!r} — {t.ctx()}")
     check(not problems, " || ".join(problems))
-    return "--moved equals the named moved paths but for cache; after a new record, empty and complete"
+    # A parent can stage another pin while the child is back at its recorded commit.
+    git(p.dir, "add", "-f", "Cypress")
+    git(p.dir, "commit", "-qm", "track child")
+    record(p)
+    write(sub, "tools/x.py", "X = 3\n")
+    git(sub, "commit", "-qam", "new child version")
+    git(p.dir, "add", "Cypress")
+    git(sub, "checkout", "-q", "HEAD^")
+    pin = query(p, "anchors", "--moved")
+    check(row_paths(pin, "inputs") == ["Cypress"] and row(pin, "files", "Cypress")["facts"],
+          f"the staged parent pin lost its repo: claim: {pin!r}")
+    record(p)
+    unchanged = query(p, "anchors", "--moved")
+    check(not unchanged["inputs"] and not unchanged["incomplete"],
+          f"unchanged staged pin after recording: {unchanged!r}")
+    return "--moved includes a staged parent pin even at the original child checkout; quiet after recording"
 
 
 @case("X458", "ANCHORS_MOVED_WITHOUT_A_LIST_IS_INCOMPLETE; failures MOVED_LIST_UNAVAILABLE, "
@@ -2825,24 +2844,33 @@ def x482(base):
     files = {"src/routes/posts.ts": "export function list() { return []; }\n",
              "src/server.ts": "import { list } from './routes/posts';\nexport const app = { list };\n",
              "tests/e2e/posts.test.ts": ("import { expect, test } from './helpers';\n"
+                                         "await import(plugin);\n"  # an earlier opaque reason
                                          "test('lists', async () => {\n"
                                          "  const r = await fetch('http://localhost:3000/api/posts');\n"
                                          "  expect(r.status).toBe(200);\n});\n"),
              "tests/e2e/helpers.ts": "export const expect = (x: unknown) => x; export const test = 1;\n",
              "tests/unit/server.test.ts": "import { app } from '../../src/server';\nexport const t = app;\n"}
-    p = Plant(base, "web", files=files)
+    files["tests/e2e/v6.ts"] = "fetch('http://[::1]:8080/api');\n"
+    files["tests/e2e/remote.ts"] = "fetch('http://localhost.example/api');\n"
+    files["scripts/setup.sh"] = "echo setup\n"
+    files["tests/smoke.sh"] = 'sh scripts/setup.sh\ntest "$(curl -fsS http://localhost)" = OK\n'
+    p = Plant(base, "web", files=files, nested={"other": {"src/other.ts": "export const x = 1;\n"}})
     problems = []
     d = query(p, "affected-tests", "src/routes/posts.ts")
     recs = [r for r in d.get("incomplete", []) if r.get("reason") == "reached-over-http"]
-    if [r.get("subject") for r in recs] != ["tests/e2e/posts.test.ts"]:
-        problems.append(f"affected-tests: incomplete {d.get('incomplete')!r} holds no single reached-over-http "
-                        f"record naming tests/e2e/posts.test.ts")
-    elif recs[0].get("detail") != "http://localhost:3000/api/posts":
-        problems.append(f"the record's detail is not the URL as written: {recs[0]!r}")
+    if [(r["subject"], r["detail"]) for r in recs] != [
+            ("tests/e2e/posts.test.ts", "http://localhost:3000/api/posts"),
+            ("tests/e2e/v6.ts", "http://[::1]:8080/api"),
+            ("tests/smoke.sh", "http://localhost")]:
+        problems.append(f"expected exactly the loopback URLs without shell delimiters, got {recs!r}")
+    if "tests/smoke.sh" not in row_paths(d, "floor"):
+        problems.append("the shell smoke test is missing from the floor")
+    if "reached-over-http" in reasons(query(p, "affected-tests", "other/src/other.ts")):
+        problems.append("an HTTP test in another repository made the answer incomplete")
     if "tests/unit/server.test.ts" not in row_paths(d, "tests"):
         problems.append(f"the linked unit test is not listed among the tests: {d.get('tests')!r}")
-    if "tests/e2e/posts.test.ts" not in row_paths(d, "floor"):
-        problems.append(f"the over-HTTP test is not a floor row: {d.get('floor')!r}")
+    if row(d, "floor", "tests/e2e/posts.test.ts")["found"] != "dynamic-nonliteral":
+        problems.append("the HTTP warning displaced the first opaque reason on the floor")
     if "tests/e2e/posts.test.ts" in row_paths(d, "always_run"):
         problems.append(f"the over-HTTP test is still an always_run row: {d.get('always_run')!r}")
     t = tool(p, "affected-tests", "src/routes/posts.ts")
@@ -2863,6 +2891,9 @@ def x483(base):
     names it, and `anchors --moved` answers the rest of the list and names that
     directory as a nested work tree, instead of refusing the whole list."""
     p = moved_plant(base)
+    # Git now lists both Cypress/ (already governed) and wt/side/ (unnamed).
+    write(p.dir, ".gitignore", "")
+    record(p)
     git(p.dir, "worktree", "add", "-q", "-b", "side", "wt/side")
     write(p.dir, "run.sh", "echo moved\n")
     problems = []

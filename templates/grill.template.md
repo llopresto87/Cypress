@@ -133,6 +133,10 @@ Why and how: `grill.increment-shape` in protocols/grill.md.
 ### Increment 1 — <title>
 - Spec contracts: <SPEC-NNNN/contract-slug, ...>
 - Files touched:
+<!-- Only when the increment removes a file, add the following line outside this
+comment, and list the same paths under `Files touched:` too.
+- Files deleted:
+-->
 - Design: <routine or consequential> — <references to reconciled decisions, relevant paths and verification basis; RED/GREEN from the readiness floor only>
 - Visual design: <the docs/graph/design/ leaves that govern this increment's interface experience, e.g. `design/checkout.md`; optional, present only when one does: a change to a named leaf holds the increment until record-design runs again>
 - Tests to write (RED): <cite the §10 risks, or `none — <why>` including the preceding RED if applicable>

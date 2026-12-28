@@ -88,6 +88,24 @@ grep -q "body-disagrees.md:12: body states status 'proposed' but frontmatter say
 grep -q "FAIL (9 finding(s))" "$TMP/out" || fail "expected exactly 9 findings"
 echo "  nine violation classes fail with file:line + reason — OK"
 
+# A later value used to hide a conflicting status or its companion from
+# lint. The query still returns one record with the reader's last value.
+cat >"$TMP/duplicate.md" <<'DUPLICATE'
+---
+kind: risk
+status: open
+status: closed
+status_date: 2026-01-03
+status_evidence: gate-1
+status_evidence: gate-2
+---
+DUPLICATE
+run 1 --root "$TMP/duplicate.md"
+grep -q 'duplicate.md:4: .*duplicate .*status' "$TMP/out" || fail "conflicting status hidden"
+grep -q 'duplicate.md:7: .*duplicate .*status_evidence' "$TMP/out" || fail "duplicate evidence hidden"
+run 0 --root "$TMP/duplicate.md" --json
+grep -q '"status": "closed"' "$TMP/out" || fail "query lost last-value semantics"
+
 # 3. A lifecycle word used in an ordinary sentence is not a stated status
 #    (a stated value still fails: case 2, body-disagrees.md).
 run 0 --root "$FIX/prose"

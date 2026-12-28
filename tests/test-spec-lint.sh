@@ -164,6 +164,40 @@ has -- 'implemented, but §10 row SHAPE_B is `red`'
 spec SPEC-0005-draft implemented y "SHAPE_A:green SHAPE_B:green"
 run_rc 0 lint
 
+# Legacy cells can be histories. An ambiguous history merits a warning,
+# never a claim that the first entry is necessarily the current decision.
+python3 - "$DRAFT" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+p.write_text(p.read_text().replace("| green |", "| red on A, green on B |", 1))
+PY
+run_rc 0 lint
+has 'mixed RED and GREEN history'
+# A Status column under another name is still read, from the last cell.
+for header in 'Test status' 'Result'; do
+  spec SPEC-0005-draft implemented y "SHAPE_A:green SHAPE_B:red"
+  python3 - "$DRAFT" "$header" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+p.write_text(p.read_text().replace("| Status |", "| %s |" % sys.argv[2]))
+PY
+  run_rc 1 lint
+  has -- 'implemented, but §10 row SHAPE_B is `red`'
+done
+# A '#' in an issue number is no comment on the sign-off line.
+spec SPEC-0005-draft implemented y "SHAPE_A:green SHAPE_B:green"
+sed -i.bak 's/product \[x\]/product [x] (#12, PR #13)/' "$DRAFT"; rm "$DRAFT.bak"
+run_rc 0 lint
+# ...while a trailing comment's boxes are not sign-offs.
+sed -i.bak 's/tester \[x\]/tester [ ] # tester [x] once run/' "$DRAFT"; rm "$DRAFT.bak"
+run_rc 1 lint
+has 'unsigned by tester'
+# A heading inside a fence is an example, neither a duplicate nor a section.
+spec SPEC-0005-draft implemented y "SHAPE_A:green SHAPE_B:green" $'\n```md\n## 9. Example\n## 10. Example\n```'
+run_rc 0 lint
+hasnt 'duplicate section'
 # ---- WHAT THE HEADLINE LEAVES OUT ------------------------------------------
 rm -f "$SPECS"/*.md "$TMP"/tests/*
 
@@ -396,6 +430,107 @@ has -F 'AC-1 FIRST and SECOND agree.'
 has -F 'AC-1 THIRD and FOURTH agree.'
 has -F 'Both need this text.'
 has -F 'Other roles need this text.'
+
+# §9 explicit links take precedence over prose. A legacy criterion can still
+# name several keys. Keep fenced content inside the requested block intact.
+CASE=slice-links
+links="$SL/docs/graph/specs/SPEC-9993-links.md"
+cat > "$links" <<'MD'
+## 4. Contracts
+### Contract: PARSE_JSON
+```
+Keep this example.
+```
+### Contract: PARSE_JSON_STRICT
+Strict mode.
+## 9. Acceptance
+- AC-1: reject comments — maps to PARSE_JSON_STRICT
+- AC-2: unlike PARSE_JSON, reject comments — maps to PARSE_JSON_STRICT
+- AC-3: allow comments — maps to `PARSE_JSON`.
+- AC-4: PARSE_JSON and PARSE_JSON_STRICT accept UTF-8.
+````markdown
+```
+- AC-5: reject everything — maps to PARSE_JSON
+````
+- AC-6: shared — maps to PARSE_JSON_STRICT, PARSE_JSON
+- AC-7: PARSE_JSON maps to a single object.
+## 10. Tests
+~~~md
+| Contract | Test |
+|---|---|
+| PARSE_JSON | fenced |
+~~~~
+| Risk | Covers | Test | Status |
+|---|---|---|---|
+| x \| y | PARSE_JSON | loose | red |
+| x \| PARSE_JSON | PARSE_JSON_STRICT | strict | green |
+
+**Risk** | Test | **Covers**
+---|---|---
+encoding | shared | `PARSE_JSON_STRICT`, `PARSE_JSON`
+
+| PARSE_JSON | legacy | pending |
+MD
+run_rc 0 slice --refs --body PARSE_JSON
+has -F 'Keep this example.'
+for ac in 3 4 6 7; do has -F "AC-$ac:"; done
+hasnt -E 'AC-(1|2|5):|fenced|strict \| green'
+has -F '| x \| y | PARSE_JSON | loose | red |'
+has -F '**Risk** | Test | **Covers**'
+has -F 'encoding | shared'
+has -F '| PARSE_JSON | legacy | pending |'
+run_rc 0 slice --refs --body PARSE_JSON PARSE_JSON_STRICT
+has -F 'AC-1:'
+has -F 'AC-2:'
+has -F 'strict | green'
+hasnt -E 'AC-5:|fenced'
+[[ $(grep -c 'encoding | shared' <<<"$out") == 1 ]] || fail "shared Covers row repeated"
+run_rc 0 slice --refs --body --lines PARSE_JSON
+for marker in 'loose | red' 'encoding | shared' 'legacy | pending'; do
+  n="$(grep -nF "$marker" "$links" | cut -d: -f1)"
+  has -F "SPEC-9993-links.md:$n-$n	PARSE_JSON §10 row"
+done
+[[ $(grep -c '§10 row' <<<"$out") == 3 ]] || fail "unexpected mapping in --lines"
+[[ $(grep -c '§10 table header' <<<"$out") == 2 ]] || fail "invented a legacy header"
+
+# A parent and child can be requested together or in either order. The
+# parent's cap can land inside the child, whose own budget still applies.
+CASE=slice-overlap
+overlap="$SL/docs/graph/specs/SPEC-9992-overlap.md"
+cat > "$overlap" <<'MD'
+## 4. Contracts
+### Contract: READ_BOTH
+See §6 and §6.1.
+### Contract: READ_CHILD
+See §6.1.9.
+### Contract: READ_PARENT
+See §6.
+## 6. Shapes
+Parent field.
+### 6.1 Details
+Child field.
+### 6.2 Sibling
+Sibling field.
+MD
+for request in 'READ_BOTH' 'READ_CHILD READ_PARENT' 'READ_PARENT READ_CHILD'; do
+  run_rc 0 slice --refs --body $request
+  has -F 'SPEC-9992-overlap.md:8	## 6. Shapes'
+  has -F 'SPEC-9992-overlap.md:10	### 6.1 Details'
+  for field in Parent Child Sibling; do
+    [[ $(grep -Fxc "$field field." <<<"$out") == 1 ]] || fail "wrong $field count for $request"
+  done
+done
+# Place 77 lines above the child heading, so just its first field fits.
+awk '/^### 6.1 / {for (i=1; i<=76; i++) print "padding"} {print}
+     /^Child field/ {print "Child tail."}' "$overlap" > "$TMP/capped"
+cp "$TMP/capped" "$overlap"
+run_rc 0 slice --refs --body READ_BOTH READ_PARENT
+[[ $(grep -c 'more line(s)' <<<"$out") == 1 ]] || fail "repeated truncation pointer"
+[[ $(grep -Fxc 'Child field.' <<<"$out") == 1 ]] || fail "partial overlap repeated"
+has -F 'Child tail.'
+has -F 'SPEC-9992-overlap.md:88-90'
+hasnt -F 'Sibling field.'
+rm "$links" "$overlap"
 
 # Exit codes and stderr (slice_unknown_slug_exits_one_and_prints_the_known_ones,
 # slice_fenced_heading_is_not_a_slug,
@@ -700,12 +835,34 @@ case_each_kind_owes_its_evidence() {
   kedit '- **Check:** run — `make build && grep -c Send dist/index.html`' '- **Check:** run — the build'
   run_rc 1 klint
   has -F 'contract SUBMIT_BUTTON_LABEL_IS_SEND has kind run but names no command'
+  # A nonempty negative result is still an unresolved run.
+  kinds_reset; kedit "$RUN_LINE" "${RUN_LINE/→ pass/→ failed}"
+  run_rc 1 klint
+  has -F 'has kind run with unresolved result'
+  kinds_reset; kedit 'product [x]' 'product [ ] · not-product [x]'
+  run_rc 1 klint
+  has -F 'unsigned by product'
   # review: a live spec records the reviewer's spawn id; a draft may be pending
   kinds_reset; kedit "$REVIEW_LINE" '- **Check:** review — pending'
   run_rc 1 klint
   has -F 'contract ERROR_COPY_READS_CLEARLY has kind review but no reviewer spawn id'
   kedit 'status: active' 'status: draft'
   run_rc 0 klint
+  # punctuation, a revision or the question asked do not unmake a confirmation
+  local form
+  for form in 'confirmed by reviewer spawn rev-0001, at rev abc' 'confirmed by reviewer spawn rev-0001; rev abc' \
+              'confirmed by reviewer spawn rev-0001.' '(confirmed by reviewer spawn rev-0001)' \
+              'is the copy true? confirmed by reviewer spawn rev-0001)'; do
+    kinds_reset; kedit "$REVIEW_LINE" "- **Check:** review — $form"
+    run_rc 0 klint --list
+    hasnt -F 'rev-0001.'
+  done
+  # ...and a sentence about a missing one is still no confirmation
+  for form in 'pending; confirmed by reviewer spawn rev-0001' 'not yet confirmed by reviewer spawn rev-0001' \
+              'confirmed by reviewer spawn rev-0001/2'; do
+    kinds_reset; kedit "$REVIEW_LINE" "- **Check:** review — $form"
+    run_rc 1 klint
+  done
   # covered: the named test exists in the suite
   kinds_reset; kedit "$COVERED_LINE" '- **Check:** covered — tests/routes_test.py::test_gone'
   run_rc 1 klint

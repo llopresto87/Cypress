@@ -203,7 +203,11 @@ CONFIDENT_WRONG_BUDGET = 0
 # stopped going confidently to legal) and measured the class at 2, so the
 # budget tightens to 2. The two misroutes left each win on another agent's core
 # vocabulary, and moving them would trade a bait row for worse live routing.
-ADVERSARIAL_CONFIDENT_WRONG_BUDGET = 2
+# 14.1.6 separates the requested work from its subject when one charter
+# supports the request. Both remaining misses became correct, with no change
+# to the corpus, roster, or abstention count. Keep the two classes separate:
+# a project roster still has its own baseline.
+ADVERSARIAL_CONFIDENT_WRONG_BUDGET = 0
 # ...and the set it is measured over may not be quietly emptied. Without this,
 # deleting the two rows the router fails takes the class to a clean 0 and both
 # `--eval` and `ratchet-lint` pass with no trace — a budget that can only fall
@@ -472,7 +476,7 @@ def _is_plant_root(p) -> bool:
 # --- end canonical plant-root boundary ---
 
 
-def find_agents_dir() -> Path | None:
+def find_agents_dir(*, lint_install: bool = False) -> Path | None:
     """Walk up from cwd and the script's own location for a roster.
 
     Two homes are accepted: `.claude/agents/` (the Claude Code
@@ -481,28 +485,39 @@ def find_agents_dir() -> Path | None:
     docs/graph/agent-lint.py --route` on all five tools, so the script
     must resolve a roster on opencode/codex/copilot/prime-agent plants
     that have no .claude/ at all)."""
-    starts = [Path.cwd(), Path(__file__).resolve().parent]
-    seen = set()
-    for start in starts:
-        p = start.resolve()
-        for _ in range(8):
-            if p in seen:
-                break
-            seen.add(p)
-            # the graph home FIRST: a plant-commissioned expert is authored
-            # into docs/graph/agents/ (the home) before any projection, and
-            # the projection can be stale after a graft
-            for rel in (Path("docs/graph/agents"), AGENTS_REL):
-                cand = p / rel
-                if cand.is_dir():
-                    return cand
-            if p.name == ".claude" and (p / "agents").is_dir():
-                return p / "agents"
-            if p.name == "graph" and (p / "agents").is_dir():
-                return p / "agents"
-            if _is_plant_root(p):
-                break
-            p = p.parent
+    # Resolve the directory, not the file. With --symlink the file points
+    # into the seed, which may itself sit in a different plant.
+    here = Path(__file__).parent.resolve()
+    home = None
+    if here.name == ".claude":
+        home = here.parent
+    elif here.parts[-2:] == ("docs", "graph"):
+        home = here.parent.parent
+
+    cwd = Path.cwd()
+    # An installer can lint a named, independent installation from its
+    # checkout. Never use that exception to route a task in another repo
+    # or to escape a nested checkout underneath the installation.
+    if lint_install and home and not cwd.is_relative_to(home):
+        cwd = home
+
+    # Keep blind roster discovery to the first eight directories. Beyond
+    # those, only the known installation can supply a roster. Check every
+    # intervening boundary, including before falling back from an unmarked
+    # cwd to the script. Reaching a root ends both searches.
+    for start in (cwd, home or here):
+        for depth, p in enumerate((start, *start.parents)):
+            if depth < 8 or p == home:
+                # The graph can hold a commissioned expert before projection.
+                # Even from .claude/, check both homes at the plant root.
+                for rel in (Path("docs/graph/agents"), AGENTS_REL):
+                    cand = p / rel
+                    if cand.is_dir():
+                        return cand
+                if p.name == "graph" and (p / "agents").is_dir():
+                    return p / "agents"
+            if p == home or _is_plant_root(p):
+                return None
     return None
 
 
@@ -652,16 +667,23 @@ def _match(term: str, toks: dict) -> int:
     turn on the tense of one word.
     """
     direct = toks.get(term, 0)
-    if direct:
+    if direct == 2:
         return direct
     st = _stems(term)
     # Prefilter on the shared three-character prefix before reducing each token:
     # the stem loop ran for every token of every agent for every term and made
     # routing 2.9x slower. Sound by the STEM_PREFIX invariant above.
     pre = {s[:STEM_PREFIX] for s in st}
+    # The exact spelling might occur only inside a compound. A separate
+    # inflection can still supply full evidence, in either reading order.
+    best = direct
     for k, v in toks.items():
-        if k[:STEM_PREFIX] in pre and _stems(k) & st:
-            return v
+        if v > best and k[:STEM_PREFIX] in pre and _stems(k) & st:
+            if v == 2:
+                return v
+            best = v
+    if best:
+        return best
     if len(term) >= STEM and any(k.startswith(term[:STEM]) for k in toks):
         return 1
     return 0
@@ -684,7 +706,10 @@ def _terms(task: str):
     the same word.
     """
     out: dict[str, int] = {}
-    words = re.findall(r"[a-z0-9_/*.-]+", task.lower())
+    # Keep internal dots (including paths), but don't turn a sentence
+    # ending into a second term or demote the last word to a fragment.
+    words = [w for raw in re.findall(r"[a-z0-9_/*.-]+", task.lower())
+             if (w := raw.rstrip("."))]
     for w in words:
         pieces = re.split(r"[/*.-]+", w)
         for part in [w, *pieces]:
@@ -718,16 +743,94 @@ def _token_sets(agent: Agent):
     return name_toks, trig_toks, desc_toks
 
 
+def _requested_work(task: str, agents: list, buckets: list):
+    """Return one independently supported request and its charter, or defer to the full task."""
+    text = " ".join(task.lower().split()).rstrip(".!")
+    if re.search(r"[;!?]|\.(?:\s|$)|\b(?:then|also|but|instead|or)\b", text):
+        return None
+
+    # Accept either order of the same request and topic. Don't guess where
+    # to split a coordinated request, negation or quoted examples.
+    head, sep, topic = text.partition(" for ")
+    if text.startswith("for ") and ", " in text:
+        topic, sep, head = text[4:].partition(", ")
+    elif text.startswith("subject: "):
+        topic, sep, head = text[9:].partition(" requested work: ")
+    if sep and topic:
+        if (re.search(r"\b(?:not|no|without)\b|[:,]", head + " " + topic)
+                or " and " in head):
+            return None
+        # A final noun can extend the subject. A new clause or a known
+        # instruction after the conjunction needs the complete task.
+        _, join, tail = topic.partition(" and ")
+        if join and (not tail.isalpha() or any(t.lower().startswith(tail + " ")
+                                               for a in agents for t in a.triggers)):
+            return None
+        product = re.fullmatch(r"(?:please )?([a-z]+) (?:(?:a|an|the) )?([a-z]+(?: [a-z]+){1,4})", head)
+        if not product:
+            return None
+        verb, obj = product.groups()
+        terms, _ = _terms(obj)
+        if len(terms) < 2:
+            return None
+        # A writer can be identified by the whole deliverable in one
+        # trigger. For other actions require the verb as well as the object.
+        writing = verb in {"add", "author", "create", "design", "draft", "prepare", "produce", "write"}
+        phrase = re.compile(r"(?<![\w./-])" + re.escape(obj) + r"(?![\w./-])")
+        owners = []
+        for agent, (_, triggers, _) in zip(agents, buckets):
+            named = writing and any(phrase.search(t.lower()) for t in agent.triggers)
+            complete = (any(t.lower().startswith(verb + " ") for t in agent.triggers)
+                        and all(_match(t, triggers) == 2 for t in terms))
+            if named or complete:
+                owners.append(agent)
+        clause = head
+    else:
+        # A missing record of a settled decision has a different owner from
+        # a request to decide. Require full trigger hits for both the
+        # recording action and the destination, on the same charter.
+        gap = re.fullmatch(
+            r"((?:the |our )?[^,;:]+?) (?:is|are|was|were|has|have) "
+            r"((?:(?:not|never) )?(?:been )?(written|recorded|documented|listed|logged)"
+            r"(?: down)?(?: nowhere)? in (?:the |our )?([a-z]+))", text)
+        if not gap:
+            return None
+        subject, clause, action, place = gap.groups()
+        if (not re.search(r"\b(?:agreed|approved|decided|ratified|settled)\b", subject)
+                or re.search(r"\b(?:not|never|unless|if|whether|and)\b", subject)
+                or not re.search(r"\b(?:not|never|nowhere)\b", clause)):
+            return None
+        owners = [a for a, (_, triggers, _) in zip(agents, buckets)
+                  if _match(action, triggers) == _match(place, triggers) == 2]
+    return (clause, owners[0]) if len(owners) == 1 else None
+
+
+
 def score(agents: list, task: str):
     """Rank agents for a task. IDF-weighted: a term matching many agents is
     generic (low weight); one matching one or two is distinctive (dominates).
 
     score(agent) = Σ_t weight(t) · max(2·match(name), 2·match(trigger),
     1·match(desc)) — triggers and name are first-class, description is the
-    fallback (plan §4.2).
+    fallback (plan §4.2). A uniquely supported work clause gets one
+    unweighted trigger hit and must win outright above the same floor.
+    Otherwise score the original task without that additional evidence.
     """
+    # Each charter contributes its own vocabulary, even when two project
+    # records declare the same name. Neither can lend the other its score.
+    buckets = [_token_sets(a) for a in agents]
+    request = _requested_work(task, agents, buckets)
+    if request:
+        clause, owner = request
+        ranked = _rank(agents, buckets, clause, owner)
+        if (ranked and ranked[0][1] is owner and ranked[0][0] >= FLOOR
+                and (len(ranked) == 1 or ranked[0][0] > ranked[1][0])):
+            return ranked
+    return _rank(agents, buckets, task)
+
+
+def _rank(agents, buckets, task, owner=None):
     terms, candidates = _terms(task)
-    buckets = {a.name: _token_sets(a) for a in agents}
 
     # Which hyphenated compounds the roster actually writes. A task that says
     # "from scratch" means the trigger's "from-scratch" and should match it at
@@ -743,7 +846,7 @@ def score(agents: list, task: str):
     # module" into a confident route to an adversarial reviewer. The routing
     # vocabulary an agent chose on purpose is its name and its triggers.
     known_compounds = set()
-    for _n, _t, _d in buckets.values():
+    for _n, _t, _d in buckets:
         for tok in (*_n, *_t):
             if "-" in tok:
                 known_compounds.add(tok)
@@ -768,7 +871,7 @@ def score(agents: list, task: str):
             bigram_terms.add(cand)
 
     df = {t: 0 for t in terms}
-    for name_toks, trig_toks, desc_toks in buckets.values():
+    for name_toks, trig_toks, desc_toks in buckets:
         allt = _merge(name_toks, trig_toks, desc_toks)
         for t in terms:
             if _match(t, allt):
@@ -779,9 +882,10 @@ def score(agents: list, task: str):
         return 3 if d <= 1 else 2 if d <= 3 else 1
 
     entries = []
-    for a in agents:
-        name_toks, trig_toks, desc_toks = buckets[a.name]
-        s = 0
+    for a, (name_toks, trig_toks, desc_toks) in zip(agents, buckets):
+        # One unweighted full trigger hit for a uniquely supported
+        # request. No rarity bonus and no change to the confidence floor.
+        s = 4 if a is owner else 0
         for t, ts in terms.items():
             inferred = t in bigram_terms
             # min(): the weaker of the two claims wins, so a match is only as
@@ -897,9 +1001,19 @@ def _distinctiveness_warnings(agents: list) -> list:
     return warns
 
 
+def _by_name(agents: list) -> dict:
+    """Keep every charter a delegation target or corpus label can name."""
+    groups = {}
+    for a in agents:
+        groups.setdefault(a.name, []).append(a)
+    return groups
+
+
 def cmd_lint(agents: list) -> int:
-    names = {a.name for a in agents}
-    depth_by_name = {a.name: a.effective_depth for a in agents}
+    # Every possible target must be shallower. A later leaf cannot clear
+    # an equal-depth edge just by sorting after the delegator.
+    depth_by_name = {name: max(a.effective_depth for a in group)
+                     for name, group in _by_name(agents).items()}
     errs = []
 
     for a in agents:
@@ -931,7 +1045,7 @@ def cmd_lint(agents: list) -> int:
                 errs.append(f"{a.ident}: can_delegate:true requires a non-empty "
                             f"delegates_to allowlist (§4.1 rule 3)")
             for target in a.delegates_to:
-                if target not in names:
+                if target not in depth_by_name:
                     errs.append(f"{a.ident}: delegates_to → unknown agent {target!r}")
                     continue
                 if isinstance(d, int) and depth_by_name[target] >= d:
@@ -1150,29 +1264,15 @@ def cmd_eval(agents: list, adir: Path, record_baseline: bool = False) -> int:
     the corpus it was computed over, and the classes are never averaged.
     """
     rows, classed = load_golden(adir)
-    by_name = {a.name: a for a in agents}
+    by_name = _by_name(agents)
     # The roster the absolute floor was measured over (MEASURED_ROSTER_ORIGIN).
     # `classed` asks whether the corpus is the one the class floors were written
     # for; this asks the same question of the other input the floor depends on.
     measured_roster = bool(agents) and all(
         a.origin == MEASURED_ROSTER_ORIGIN for a in agents)
 
-    # X2: a row may not claim to be a paraphrase while being a near-copy of its
-    # target's own vocabulary. Checked before anything is scored, because a
-    # mislabelled row corrupts the only class that measures generalization.
+    # A held-out row must be independent of every charter its label names.
     label_faults = []
-    for task, expected, cls in rows:
-        # Both held-out classes, not just one. `adversarial` rows are supposed
-        # to BAIT the router with another agent's vocabulary; a row that instead
-        # copies its OWN target's triggers is a contract row wearing the wrong
-        # label, and it was invisible because this check asked only about
-        # paraphrase. One such row was sitting at 0.60.
-        if cls not in ("paraphrase", "adversarial") or expected not in by_name:
-            continue
-        ov = _overlap(task, by_name[expected])
-        if ov > PARAPHRASE_MAX_OVERLAP:
-            label_faults.append((task, expected, ov, cls))
-
     classes: dict[str, dict] = {}
     for task, expected, cls in rows:
         bucket = classes.setdefault(
@@ -1183,7 +1283,10 @@ def cmd_eval(agents: list, adir: Path, record_baseline: bool = False) -> int:
         band = confidence(entries)
         top = entries[0][1].name if entries else None
         if expected in by_name:
-            bucket["overlap"].append(_overlap(task, by_name[expected]))
+            ov = max(_overlap(task, a) for a in by_name[expected])
+            bucket["overlap"].append(ov)
+            if cls in ("paraphrase", "adversarial") and ov > PARAPHRASE_MAX_OVERLAP:
+                label_faults.append((task, expected, ov, cls))
 
         if expected == "LOW":
             # Nothing on the roster is written for this. Confidence IS the
@@ -1404,7 +1507,7 @@ def main() -> int:
             print(f"FATAL: --dir is not a directory: {adir}", file=sys.stderr)
             return 2
     else:
-        adir = find_agents_dir()
+        adir = find_agents_dir(lint_install=args.lint and args.route is None and not args.eval)
     if adir is None:
         print("FATAL: no .claude/agents/ or docs/graph/agents/ roster found by walking up from cwd "
               "or the script location (pass --dir to point at one).\n"

@@ -334,6 +334,8 @@ unless the contract says otherwise.
   with the term (`delegation` for `delegate`), and 1 to a piece of a compound
   split on `-`, `/` or `.` (`chain` in `supply-chain`, `supply/chain` and
   `supply.chain`)
+- **And:** both prefer a standalone inflection over a weaker exact fragment,
+  regardless of which appears first
 - **And:** `graph-lint.py` gives 2 to the compound written whole
   (`supply-chain`, `supply/chain`, `supply.chain`), and, with
   `keep_path_segments`, to a node id's own segment (`ef-core` in
@@ -448,3 +450,4 @@ for this spec.
 - 2026-11-30 — created back-written from the existing tests by the owner's
   decision of 2026-11-30 to pay the spec debt found by the evidence-first
   conversion of the seed's suite; no behavior changed.
+- 2026-12-26. Exercise mixed evidence and sentence punctuation in both routers.

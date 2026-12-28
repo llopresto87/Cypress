@@ -224,7 +224,8 @@ locally while a program has mouse tracking on, also when text is already
 selected. Shift+click extends the selection to the clicked cell. Selecting text in a console makes
 it what a middle click pastes into any console whose program has no mouse tracking
 on. On X11 the selection is also the desktop's PRIMARY, so other programs paste it,
-and a newer selection made in another program wins. On Wayland and macOS a middle
+and a newer selection made in another program wins, as does a newer one made in the
+document reader or a text field. On Wayland and macOS a middle
 click pastes only the Workspace's own selection. Closing the console the text came
 from forgets it. Escape closes the open panel, find
 bar, menu or card and does not close the window; the window manager's close button

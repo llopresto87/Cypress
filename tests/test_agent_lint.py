@@ -201,6 +201,35 @@ class TmpCase(unittest.TestCase):
         return run(dst, ["--route", task], cwd=root)
 
 
+class RosterDiscoveryTests(TmpCase):
+    def test_deep_link_uses_the_installed_roster_and_respects_nested_roots(self):
+        """Neither the link target nor a stale projection owns the planted graph."""
+        task = "inspect ceramic tiles"
+        _, source = build_project(self.tmp_path, {"outside": agent_md("outside", triggers=[task])})
+        plant = self.tmp_path / "linked"
+        deep = plant / "app/main/src/feature/accounts/pages/components/widgets"
+        deep.mkdir(parents=True)
+        (plant / ".cypress").mkdir()
+        for home, name in ((".claude", "stale"), ("docs/graph", "local")):
+            directory = plant / home
+            (directory / "agents").mkdir(parents=True)
+            (directory / "agents" / f"{name}.md").write_text(
+                agent_md(name, triggers=[task]), encoding="utf-8")
+            (directory / "agent-lint.py").symlink_to(source)
+        for home in (".claude", "docs/graph"):
+            tool = plant / home / "agent-lint.py"
+            with self.subTest(home=home):
+                r = run(tool, ["--route", task], deep)
+                self.assertEqual((r.returncode, top_pick(r.stdout)), (0, "local"), r.stdout + r.stderr)
+        # The boundary can lie beyond the ordinary eight-directory search.
+        (plant / "app/.git").write_text("gitdir: fixture\n", encoding="utf-8")
+        nested = deep / "child"
+        nested.mkdir()
+        r = run(plant / "docs/graph/agent-lint.py", ["--lint"], nested)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("FATAL: no .claude/agents/ or docs/graph/agents/ roster found", r.stderr)
+
+
 class RealRosterCase(TmpCase):
     """--eval over a temp copy of the real roster with an edited corpus."""
 
@@ -564,6 +593,22 @@ class LintDepthTests(TmpCase):
                                          trigger="carry the middle work")},
                       "ADR-B", "boss", "mid")
 
+    def test_same_name_does_not_replace_depth_or_triggers(self):
+        """A later leaf with the same name cannot hide an equal-depth delegate."""
+        trigger = "reconcile lavender invoices"
+        root, tool = build_project(self.tmp_path, {
+            "boss": _delegator("boss", depth=1, delegates_to=["mid"], trigger="plan the work"),
+            "01-mid": _delegator("mid", depth=1, delegates_to=["leaf"], trigger=trigger),
+            "02-mid": agent_md("mid", origin="project", model="haiku", triggers=["inspect orchids"]),
+            "leaf": _LEAF,
+        })
+        lint = run(tool, ["--lint"], root)
+        self.assertEqual(lint.returncode, 1, lint.stdout + lint.stderr)
+        self.assertIn("ADR-B", lint.stderr)
+        routed = run(tool, ["--route", trigger], root)
+        self.assertEqual(top_pick(routed.stdout), "mid", routed.stdout)
+        self.assertNotIn("haiku", routed.stdout)
+
     def test_lint_fails_on_delegates_to_greater_depth(self):
         self._refused({"boss": _delegator("boss", depth=1, delegates_to=["mid"],
                                           trigger="coordinate the delegation"),
@@ -649,7 +694,7 @@ class EvalTests(TmpCase):
 
 class AdversarialBudgetTests(RealRosterCase):
     def test_exceeding_the_budget_fails_the_gate(self):
-        """Asserts SPEC-0002 THE_ADVERSARIAL_BUDGET_IS_RATCHETED_NOT_ZERO.
+        """Asserts SPEC-0002 THE_ADVERSARIAL_BUDGET_IS_RATCHETED.
 
         Built on the real corpus, the only one that meets every other floor,
         so the failure can only come from the budget."""
@@ -786,12 +831,23 @@ class CorpusHonestyTests(RealRosterCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("confident-and-wrong", r.stderr.lower())
 
-    def test_abstention_on_a_held_out_row_is_not_a_failure(self):
-        """Asserts SPEC-0002 ABSTENTION_IS_A_CORRECT_OUTCOME."""
-        self._write(self._rows() + [
-            "the quarterly board deck needs a nicer font\tui-ux-designer\tparaphrase\n"])
-        r = self._eval()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+    def test_abstention_is_reported_only_for_a_contract_row(self):
+        """Asserts SPEC-0002 ABSTENTION_IS_A_CORRECT_OUTCOME and
+        SPEC-0002 CONTRACT_ROW_ABSTENTION_IS_A_DEFECT."""
+        task = "the quarterly board deck needs a nicer font"
+        route = run(LINT, ["--route", task, "--dir", str(self.roster)], cwd=self.tmp_path)
+        self.assertIn(band(route.stdout), ("LOW", "NONE"), route.stdout + route.stderr)
+        # One abstention fits the consistency allowance. Exit 0 alone
+        # cannot establish whether the contract defect was reported.
+        for label in ("paraphrase", "contract"):
+            with self.subTest(label=label):
+                self._write(self._rows() + [f"{task}\tui-ux-designer\t{label}\n"])
+                r = self._eval()
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                if label == "contract":
+                    self.assertIn(f"[contract] contract row abstained: {task!r}", r.stderr)
+                else:
+                    self.assertNotIn(task, r.stderr)
 
 
 class UnknownDomainTests(RealRosterCase):

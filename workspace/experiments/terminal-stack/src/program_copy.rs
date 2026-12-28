@@ -17,6 +17,14 @@ const WRITE_INTERVAL: Duration = Duration::from_millis(250);
 /// in that pane replaces it (A8, A11).
 pub(crate) const COPIED_NOTICE: &str = "The program copied text to the clipboard.";
 
+/// Whether `notice` is one a program copy puts in a pane's notice slot.
+pub(crate) fn is_notice(notice: &str) -> bool {
+    notice == COPIED_NOTICE
+        || [Refusal::NotInUse, Refusal::Controls, Refusal::TooLarge]
+            .iter()
+            .any(|refusal| refusal.notice() == notice)
+}
+
 /// The newest kept OSC 52 copy of one session (`EventSink`'s own slot).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Store {
@@ -117,6 +125,19 @@ impl<K> RateWindow<K> {
         }
         self.last_write = Some(now);
         self.pending.take().map(|pending| (pending.source, pending.text))
+    }
+
+    /// How long `run()`'s one-shot timeout must wait, when one has to be
+    /// added: a copy is held and no timeout is outstanding. The timeout's
+    /// callback clears `armed`, so one that fires before the deadline (the
+    /// toolkit keeps its own clock) is added again rather than stranding the
+    /// copy.
+    pub(crate) fn wake_wait(&self, now: Instant, armed: &std::cell::Cell<bool>) -> Option<Duration> {
+        let due = self.deadline()?;
+        if armed.replace(true) {
+            return None;
+        }
+        Some(due.saturating_duration_since(now).max(Duration::from_millis(1)))
     }
 
     /// When a held copy falls due, for `run()`'s one-shot timeout.

@@ -16,6 +16,8 @@ gated. This makes the shape a gate:
     dependencies, and the rows are in DEPENDENCY ORDER: a row that depends
     on a later row (or a row that does not exist) is what an orchestrator
     misreads as independent and spawns in parallel;
+  - from the first readiness or build-sheet floor, each increment has a
+    phase the cycle driver can schedule. Earlier mistakes are warnings;
   - §5 covers every docs/graph/libraries/ page a §9 row depends on — the
     research set is derived from the plan, not judged — and every library
     page the plan names exists;
@@ -88,6 +90,7 @@ Usage:
   python3 docs/graph/grill-lint.py --specs D   # read specs from D, not docs/graph/specs/
   python3 docs/graph/grill-lint.py --decisions D   # read decisions from D
 """
+import argparse
 import fnmatch
 import re
 import sys
@@ -128,7 +131,9 @@ LIB_REF_RE = re.compile(r"docs/graph/libraries/([\w.\-]+)\.md")
 ADR_REF_RE = re.compile(r"(?<![\w.-]:)\bADR-(\d{4})\b")
 QUALIFIED_ADR_RE = re.compile(r"(?<![\w.-])([A-Za-z0-9_][\w.-]*):ADR-(\d{4})\b")
 ADR_FILE_RE = re.compile(r"^(?:adr-)?(\d{4})\b")
-INC_REF_RE = re.compile(rf"\bincrements?\s+({INC_ID}(?:\s*(?:,|\band\b|\bto\b|-|–)\s*{INC_ID})*)\b", re.I)
+# Match and split the same list separators, including the final ", and".
+INC_SEP = r"(?:,\s*\band\b|,|\band\b)"
+INC_REF_RE = re.compile(rf"\bincrements?\s+({INC_ID}(?:\s*(?:{INC_SEP}|\bto\b|-|–)\s*{INC_ID})*)\b", re.I)
 CONTRACT_REF_RE = re.compile(r"(SPEC-\d{4})[\w\-]*/([A-Z][A-Z0-9_]{2,})")
 CONTRACT_DECL_RE = re.compile(r"^###\s+Contract:\s*([A-Z][A-Z0-9_]{2,})\s*$", re.M)
 STATUS_RE = re.compile(r"\*\*Status:\*\*\s*([\w-]+)")
@@ -146,6 +151,7 @@ HEADING_RE = re.compile(r"^#{2,3}\s", re.M)
 SLUG_RE = re.compile(r"\b[A-Z][A-Z0-9_]{2,}\b")
 QUOTED_RE = re.compile(r"[\"“]([^\"”]+)[\"”]")
 PHASES = ("RED", "GREEN", "prose")
+FLOOR_LABELS = ("Design readiness", "Build sheets")
 # Path tokens of a `Files touched:` value. One brace group, not nested, per
 # whitespace-free chunk; a trailing `:12` or `:12-40` line reference; the
 # characters prose wraps a path in; a bare file name, wildcards allowed.
@@ -260,7 +266,7 @@ def increment_refs(text: str) -> list[str]:
     bounded numeric range expands. Lettered endpoints name themselves."""
     out = []
     for group in INC_REF_RE.findall(text):
-        for part in re.split(r"\s*(?:,|\band\b)\s*", group.lower()):
+        for part in re.split(rf"\s*{INC_SEP}\s*", group.lower()):
             ends = [canonical_inc(x) for x in re.split(r"\s*(?:\bto\b|-|–)\s*", part)]
             if (len(ends) == 2 and all(x.isdigit() for x in ends)
                     and 0 <= int(ends[1]) - int(ends[0]) <= 1000):
@@ -273,6 +279,89 @@ def increment_refs(text: str) -> list[str]:
 def inc_key(n: str) -> tuple:
     """Sort key of an increment id: 35 < 35a < 35d1 < 35d2 < 35e < 36."""
     return tuple(int(x) if x.isdigit() else x for x in re.findall(r"\d+|[a-z]+", n))
+
+
+def plan_floors(zero: str) -> dict[str, str]:
+    """Read live §0 declarations. Only absence can mean a legacy plan."""
+    floors = {}
+    for line in mask_fences(zero).splitlines():
+        for label in FLOOR_LABELS:
+            if not re.match(rf"\s*[-*+]?\s*\**{label}\b", line, re.I):
+                continue
+            match = re.fullmatch(rf"\s*-\s*{label}:\s*from ({INC_ID})\s*", line)
+            if not match or label in floors or not inc_key(match[1])[0]:
+                raise ValueError(f"§0 {label} must occur once as `from N` (positive increment number)")
+            floors[label] = canonical_inc(match[1])
+    design, sheets = (floors.get(label) for label in FLOOR_LABELS)
+    if sheets and (not design or inc_key(sheets) < inc_key(design)):
+        raise ValueError("§0 Build sheets require Design readiness from the same or an earlier increment")
+    return floors
+
+
+def legacy_increments(zero: str, numbers) -> set[str] | None:
+    """The reviewed IDs at adoption. Never reserve a future ID as historical."""
+    legacy = None
+    for line in mask_fences(zero).splitlines():
+        if not re.match(r"\s*[-*+]?\s*\**Legacy increments\b", line, re.I):
+            continue
+        match = re.fullmatch(rf"\s*-\s*Legacy increments:\s*(none|{INC_ID}(?:\s*,\s*{INC_ID})*)\s*", line)
+        if not match or legacy is not None:
+            raise ValueError("§0 Legacy increments must occur once as a comma-separated list of IDs or none")
+        ids = [] if match[1] == "none" else [canonical_inc(n.strip()) for n in match[1].split(",")]
+        legacy = set(ids)
+        if len(legacy) != len(ids) or legacy.difference(numbers):
+            raise ValueError("§0 Legacy increments must name distinct existing §9 IDs")
+    return legacy
+
+
+def floor_rows(numbers, floor: str | None, legacy: set[str] | None) -> set[str]:
+    """The floor begins a physical suffix. An adoption also covers new IDs
+    before the first numeric match, even if the floor itself is still future."""
+    if floor is None:
+        return set()
+    key = inc_key(floor)
+    active = set()
+    reached = False
+    for n in numbers:
+        reached = reached or inc_key(n) >= key
+        if reached or (legacy is not None and n not in legacy):
+            active.add(n)
+    if floor.isdigit() and legacy is None and not active and any(not n.isdigit() for n in numbers):
+        raise ValueError("§0 no row reaches the numeric floor " + floor + ". Confirm the historical IDs with "
+                         "`- Legacy increments: ID, ...` or `none`, excluding new or reopened rows")
+    return active
+
+
+def valid_phase(phase: str) -> bool:
+    """Allow annotations, but not a second phase joined to the first."""
+    parts = phase.split(maxsplit=1)
+    if not parts or parts[0] not in PHASES:
+        return False
+    if len(parts) == 1:
+        return True
+    second = re.match(r"(?:\([^()]*\)\s*)?(?:[,;/+&|→]|->)?\s*"
+                      r"(?:(?:then|and(?: then)?|or|followed by)\s+)?(RED|GREEN|prose)\b", parts[1])
+    return not second or second[1] == parts[0]
+
+
+def phase_findings(phases: dict[str, str], floors: dict[str, str],
+                   legacy: set[str] | None = None) -> tuple[list[str], list[str]]:
+    """Only the physical history before the active rows may carry old phases."""
+    fails, warns = [], []
+    floor = floors.get("Design readiness")
+    active = floor_rows(phases, floor, legacy)
+    if not floor and not any(phases.values()):
+        return fails, warns                      # wholly unscheduled legacy plan
+    for n, phase in phases.items():
+        if valid_phase(phase):
+            continue
+        issue = f"Phase: {phase}" if phase else "no Phase: field"
+        message = f"§9 increment {n}: {issue}"
+        if n in active:
+            fails.append(f"{message} — use Phase: RED, GREEN or prose. Split mixed phases.")
+        else:
+            warns.append(message + (" is not RED, GREEN or prose" if phase else ""))
+    return fails, warns
 
 
 def ordered_tests(field: str) -> int:
@@ -319,7 +408,7 @@ def fields(block: str, repeated: list[str] | None = None) -> dict[str, str]:
 
 def index_path_re(plan: Path) -> re.Pattern:
     """An index row's path: it ends `<stem>/<file>.md`, the plan's ledger."""
-    return re.compile(r"(?<![\w.-])((?:[\w./-]*/)?" + re.escape(plan.stem) + r"/[\w.-]+\.md)")
+    return re.compile(r"(?<![\w.-])((?:[\w./-]*/)?" + re.escape(plan.stem) + r"/[\w.-]+\.md)(?![\w/-]|\.\w)")
 
 
 def ledger_target(rel: str, plan: Path) -> Path:
@@ -337,6 +426,10 @@ def ledger_target(rel: str, plan: Path) -> Path:
     if not path.is_absolute() and k <= len(here) and path.parts[:k] == here[len(here) - k:]:
         return plan.parent / Path(*path.parts[k:])
     return plan.parent / path
+
+
+class IndexDefect(str):
+    """A missing or ambiguous row leaves plan_graph without the full schedule."""
 
 
 def increments(body: str, errs: list | None = None,
@@ -361,62 +454,84 @@ def increments(body: str, errs: list | None = None,
     are sliced at offsets found in the masked text, and each block is returned
     unmasked, because a fence under a field is that field's value.
     """
+    def index_error(message: str) -> None:
+        if errs is not None:
+            errs.append(IndexDefect(message))
+
     masked = mask_fences(body)
     out = []
     matches = list(INCREMENT_RE.finditer(masked))
     for i, m in enumerate(matches):
         end = matches[i + 1].start() if i + 1 < len(matches) else len(body)
         title = m.group(2).strip(" —-–:").strip()
-        out.append((canonical_inc(m.group(1)), title, body[m.end():end]))
+        out.append((m.start(), (canonical_inc(m.group(1)), title, body[m.end():end])))
 
-    inline_nums = {n for n, _t, _b in out}
+    inline_nums = {n for _, (n, _t, _b) in out}
     seen = set(inline_nums)
-    referenced: set[str] = set()
+    referenced: set[Path] = set()
     grill_dir = plan.parent / plan.stem
     shown = f"{plan.parent.name}/{plan.stem}/"      # plans/grill/ for the plant
     path_re = index_path_re(plan)
-    for row in INDEX_ROW_RE.finditer(masked):
-        path_m = path_re.search(row.group(2))
-        if not path_m:
+    in_index = False
+    unfiled: list[str] = []
+    offset = 0
+    for line in masked.splitlines(keepends=True):
+        start = offset
+        offset += len(line)
+        line = line.strip()
+        if not line.startswith("|"):
+            in_index = False
             continue
-        num, rel = canonical_inc(row.group(1)), path_m.group(1).strip()
-        referenced.add(Path(rel).name)
+        # A numbered row alone might belong to another table. Under the
+        # ledger header even a row with no path is a promised increment.
+        if re.match(r"^\|\s*#\s*\|\s*Increment\s*\|", line, re.I):
+            in_index = True
+            continue
+        row = INDEX_ROW_RE.match(line)
+        if not row:
+            continue
+        num = canonical_inc(row.group(1))
+        targets = {ledger_target(rel, plan): rel for rel in path_re.findall(row.group(2))}
+        if len(targets) != 1:
+            if not targets and in_index:
+                unfiled.append(num)     # judged once every block is read
+            elif targets:
+                index_error(f"§9: increment {num} has multiple ledger targets — name one file under {shown}")
+            continue
+        target, rel = next(iter(targets.items()))
         # Containment. `Path.__truediv__` DISCARDS the left side when the right
         # is absolute, and `..` walks out, so an index row reading
         # `/anywhere/plans/grill/x.md` or `../../../plans/grill/x.md` made the
         # lint read and bless a file nowhere near the plan — a plan could claim
         # contract coverage from a file no reviewer would think to open. The
         # increments of a plan live under that plan.
-        target = ledger_target(rel, plan)
         try:
             inside = target.resolve().is_relative_to(grill_dir.resolve())
         except (OSError, ValueError):
             inside = False
         if not inside:
-            if errs is not None:
-                errs.append(f"§9: increment {num} points outside {shown} "
-                            f"({rel}) — an increment of this plan must live "
-                            f"under it")
+            index_error(f"§9: increment {num} points outside {shown} "
+                        f"({rel}) — an increment of this plan must live under it")
             continue
         if not target.is_file():
-            if errs is not None:
-                errs.append(f"§9: increment {num} points at {rel}, which does "
-                            f"not exist — an index row is a promise that the "
-                            f"work is written down somewhere")
+            index_error(f"§9: increment {num} points at {rel}, which does "
+                        f"not exist — an index row is a promise that the "
+                        f"work is written down somewhere")
             continue
+        # Compare ledger paths, keeping the final name even for linked files.
+        referenced.add(target.parent.resolve() / target.name)
         child = strip_comments(target.read_text(encoding="utf-8"))
         cm = list(INCREMENT_RE.finditer(mask_fences(child)))
         if not cm:
-            if errs is not None:
-                errs.append(f"§9: {rel} carries no `### Increment {num} — title` "
-                            f"heading, so the file the index points at does not "
-                            f"say which increment it is")
+            index_error(f"§9: {rel} carries no `### Increment {num} — title` "
+                        f"heading, so the file the index points at does not "
+                        f"say which increment it is")
             continue
         for j, m in enumerate(cm):
             end = cm[j + 1].start() if j + 1 < len(cm) else len(child)
             n = canonical_inc(m.group(1))
-            if j == 0 and n != num and errs is not None:
-                errs.append(f"§9: the index says increment {num} but {rel} is "
+            if j == 0 and n != num:
+                index_error(f"§9: the index says increment {num} but {rel} is "
                             f"headed `Increment {n}` — renumbering one and not "
                             f"the other is exactly the drift an index is "
                             f"supposed to make checkable")
@@ -425,7 +540,12 @@ def increments(body: str, errs: list | None = None,
                 errs.append(f"§9: increment {n} is defined twice — once "
                             f"{where} and once in {rel}")
             seen.add(n)
-            out.append((n, m.group(2).strip(" —-–:").strip(), child[m.end():end]))
+            out.append((start, (n, m.group(2).strip(" —-–:").strip(), child[m.end():end])))
+
+    # A progress table may repeat an increment §9 already reads in full.
+    for num in unfiled:
+        if num not in seen:
+            index_error(f"§9: increment {num} has no ledger target — name one file under {shown}")
 
     # An increment file nobody indexes is work that exists and is unreachable:
     # it will not be read, reviewed, or counted, and it looks like progress.
@@ -434,9 +554,11 @@ def increments(body: str, errs: list | None = None,
         # glob was `increment-*.md` and non-recursive, so a child called
         # `inc-03.md`, `increment_03.md`, or filed in a subdirectory was
         # unreachable work the orphan check could not see.
+        ledger = grill_dir.resolve()
         for f in sorted(grill_dir.rglob("*.md")):
-            if f.name not in referenced:
-                errs.append(f"{shown}{f.name} is not indexed by §9 — an "
+            rel = f.relative_to(grill_dir)
+            if ledger / rel not in referenced:
+                errs.append(f"{shown}{rel.as_posix()} is not indexed by §9 — an "
                             f"increment nobody points at is unreachable work")
 
     # NOT sorted by number. The forward-dependency check reads position in this
@@ -446,9 +568,9 @@ def increments(body: str, errs: list | None = None,
     # 3 after 1 and 2 (the append-don't-renumber convention this seed itself
     # prescribes) would start failing on a forward dependency it does not have,
     # with no change to the plan file — a break delivered by upgrading the tool.
-    # Index rows are appended in the order §9 lists them, which is the same
-    # document order, so both forms agree.
-    return out
+    # Interleave ledger entries and inline headings at their §9 offsets.
+    # A stable sort preserves the order of multiple headings in one leaf.
+    return [entry for _, entry in sorted(out, key=lambda item: item[0])]
 
 
 def plan_graph(incs: list[tuple[str, str, str]], fails: list):
@@ -463,7 +585,9 @@ def plan_graph(incs: list[tuple[str, str, str]], fails: list):
     contract_refs: dict[str, dict[str, list[str]]] = {}
     graph: list[tuple[str, str, list[str], list[str], list[str], str, str]] = []
     efforts: dict[str, str] = {}
-    dependency_defect = False
+    # Both the CLI and cycle pass the reader's findings in this list.
+    # A missing row can have no incoming edges and still change the schedule.
+    dependency_defect = any(isinstance(issue, IndexDefect) for issue in fails)
     seen = set()
     for n, title, block in incs:
         if n in seen:
@@ -479,6 +603,8 @@ def plan_graph(incs: list[tuple[str, str, str]], fails: list):
             if not f.get(name, "").strip():
                 fails.append(f"§9 increment {n}: `{name}:` is blank (`none` is a value; blank is not)")
         dep = f.get("Depends on", "")
+        if not dep:
+            dependency_defect = True  # only an explicit value can declare a root
         inc_deps = increment_refs(dep)
         for d in inc_deps:
             if d not in known:
@@ -675,6 +801,25 @@ def decision_files(decisions: Path = DECISIONS) -> dict[str, Path]:
     return out
 
 
+def _unwrap(piece: str) -> str:
+    """`piece` without its wrapping punctuation. A bracket that names a path
+    segment, as in `(auth)/page.tsx` or `app/[id]`, is part of the name."""
+    pair = {"(": ")", "[": "]"}
+    before = None
+    while piece != before:
+        before = piece
+        if piece and piece[0] in PATH_EDGE:
+            end = piece.find(pair[piece[0]]) if piece[0] in pair else -1
+            if not (end > 0 and piece[end + 1:end + 2] == "/"):
+                piece = piece[1:]
+        if piece and piece[-1] in PATH_EDGE:
+            start = max(piece.rfind("/" + o) for o, c in pair.items() if c == piece[-1]) \
+                if piece[-1] in pair.values() else -1
+            if not (start >= 0 and "/" not in piece[start + 1:]):
+                piece = piece[:-1]
+    return piece
+
+
 def path_pieces(value: str) -> list[str]:
     """Candidate path tokens of a `Files touched:` value, which is free text.
 
@@ -691,7 +836,7 @@ def path_pieces(value: str) -> list[str]:
                 before = None
                 while piece != before:
                     before = piece
-                    piece = LINE_REF_RE.sub("", piece).strip(PATH_EDGE).rstrip(".")
+                    piece = _unwrap(LINE_REF_RE.sub("", piece)).rstrip(".")
                 piece = piece[2:] if piece.startswith("./") else piece
                 if piece and "://" not in piece:
                     out.append(piece)
@@ -737,14 +882,18 @@ def levels(graph: list[tuple]) -> tuple[dict[str, int], dict[str, set[str]]]:
 def file_tokens(graph: list[tuple]) -> dict[str, list[str]]:
     """The paths each increment's `Files touched:` names.
 
-    A bare name is a path only when its extension ends a slashed path of this
-    plan: a dotted fact key (`delegation.waves`) has a file name's shape, and a
-    warning that fires on keys trains its reader to ignore it."""
+    Quoted filenames are explicit, even in a plan with no slashed paths.
+    Keep the extension heuristic for unquoted prose so a dotted fact key
+    (delegation.waves) does not by itself join two lanes."""
     pieces = {n: path_pieces(files) for n, *_, files in graph}
-    slashed = [p.lower() for ps in pieces.values() for p in ps if "/" in p]
-    return {n: [p for p in ps if "/" in p or (
-                BARE_NAME_RE.match(p) and any(s.endswith("." + p.rsplit(".", 1)[1].lower()) for s in slashed))]
-            for n, ps in pieces.items()}
+    extensions = {p.rsplit(".", 1)[-1].lower() for ps in pieces.values() for p in ps if "/" in p and "." in p}
+    tokens = {}
+    for n, *_, files in graph:
+        quoted = {p for _, name in re.findall(r"""([`'"])([^\s`'"]+)\1""", files)
+                  for p in path_pieces(name)}
+        tokens[n] = [p for p in pieces[n] if "/" in p or (BARE_NAME_RE.fullmatch(p)
+                     and (p in quoted or p.rsplit(".", 1)[1].lower() in extensions))]
+    return tokens
 
 
 # The owner's batch table (`delegation.effort-scale`): increments per spawn by
@@ -865,9 +1014,8 @@ def batch_report(graph: list[tuple], efforts: dict[str, str],
     label = effort_labels(graph, efforts)
     cells: dict[tuple[str, str], list[str]] = {}
     for n, *_, phase, _files in graph:
-        ph = phase.split()[0] if phase else ""
-        if ph in PHASES:
-            cells.setdefault((wave[n], ph), []).append(n)
+        if valid_phase(phase):
+            cells.setdefault((wave[n], phase.split()[0]), []).append(n)
     lines: list[str] = []
     counts = {"RED": 0, "GREEN": 0, "prose": 0}
     for (w, ph), members in sorted(cells.items(), key=lambda kv: (kv[0][0], PHASES.index(kv[0][1]))):
@@ -891,11 +1039,6 @@ def wave_report(graph: list[tuple], dependency_defect: bool) -> tuple[list[str],
     if not any(phase for *_, phase, _files in graph):
         return ["waves: unscheduled — no §9 increment carries a Phase: field"], []
     warns: list[str] = []
-    for n, *_, phase, _files in graph:
-        if not phase:
-            warns.append(f"§9 increment {n}: no Phase: field")
-        elif phase.split()[0] not in PHASES:
-            warns.append(f"§9 increment {n}: Phase: {phase} is not RED, GREEN or prose")
     numbers = [n for n, *_ in graph]
     # A number carried twice makes every `Depends on:` naming it ambiguous; a
     # map keyed by number would level one of the two by the other's edges.
@@ -930,22 +1073,29 @@ def wave_report(graph: list[tuple], dependency_defect: bool) -> tuple[list[str],
 
 
 def main() -> int:
-    argv = sys.argv[1:]
-    list_mode = "--list" in argv
-    waves_mode = "--waves" in argv
-    batches_mode = "--batches" in argv
-    warn_mode = "--warn" in argv
-    plan = PLAN
-    if "--plan" in argv:
-        plan = Path(argv[argv.index("--plan") + 1]).resolve()
-    specs_dir, specs_shown = SPECS, "docs/graph/specs/"
-    if "--specs" in argv:
-        specs_shown = argv[argv.index("--specs") + 1]
-        specs_dir, specs_shown = Path(specs_shown).resolve(), specs_shown.rstrip("/") + "/"
-    decisions_dir, decisions_shown = DECISIONS, "docs/graph/decisions/"
-    if "--decisions" in argv:
-        decisions_shown = argv[argv.index("--decisions") + 1]
-        decisions_dir, decisions_shown = Path(decisions_shown).resolve(), decisions_shown.rstrip("/") + "/"
+    parser = argparse.ArgumentParser(description="Check the plan of record.", allow_abbrev=False)
+    for name in ("list", "waves", "batches", "warn"):
+        parser.add_argument("--" + name, action="store_true")
+    for name in ("plan", "specs", "decisions"):
+        parser.add_argument("--" + name, action="append", metavar="PATH")
+    args = parser.parse_args()
+    for name in ("plan", "specs", "decisions"):
+        values = getattr(args, name)
+        if values is None:
+            continue
+        if len(values) != 1 or not values[0]:
+            parser.error(f"--{name} needs exactly one path")
+        path = Path(values[0])
+        if not (path.is_file() if name == "plan" else path.is_dir()):
+            kind = "file" if name == "plan" else "directory"
+            print(f"grill lint: FAIL — --{name} {path} is not a {kind}", file=sys.stderr)
+            return 1
+    list_mode, waves_mode, batches_mode, warn_mode = args.list, args.waves, args.batches, args.warn
+    plan = Path(args.plan[0]).resolve() if args.plan else PLAN
+    specs_dir = Path(args.specs[0]).resolve() if args.specs else SPECS
+    decisions_dir = Path(args.decisions[0]).resolve() if args.decisions else DECISIONS
+    specs_shown = args.specs[0].rstrip("/") + "/" if args.specs else "docs/graph/specs/"
+    decisions_shown = args.decisions[0].rstrip("/") + "/" if args.decisions else "docs/graph/decisions/"
 
     if not plan.is_file():
         print(f"grill lint: SKIP — no plan at {plan}")
@@ -1000,6 +1150,9 @@ def main() -> int:
     # A heading outside §9 is well formed and read by nothing: its fields,
     # dependencies and contracts all go unchecked while the plan passes.
     spans = section_spans(text)
+    for section in (0, 9):
+        if sum(n == section for n, _, _ in spans) > 1:
+            fails.append(f"§{section}: duplicate section — keep one schedule and one set of floors")
     for m in INCREMENT_RE.finditer(mask_fences(text)):
         where = next((n for n, start, end in spans if start <= m.start() < end), None)
         if where != 9:
@@ -1011,6 +1164,17 @@ def main() -> int:
         fails.append("§9: no `### Increment N — title` rows, and no index rows "
                      f"pointing at files under {plan.parent.name}/{plan.stem}/")
     graph, efforts, dependency_defect, lib_needed, contract_refs = plan_graph(incs, fails)
+    try:
+        floors = plan_floors(secs.get(0, ""))
+        phases = {n: phase for n, *_, phase, _ in graph}
+        legacy = legacy_increments(secs.get(0, ""), phases)
+        defects, warnings = phase_findings(phases, floors, legacy)
+        fails.extend(defects)
+        if floors or waves_mode:     # keep ordinary pre-floor diagnostics byte-compatible
+            warns.extend(warnings)
+        floor_rows(phases, floors.get("Build sheets"), legacy)
+    except ValueError as exc:
+        fails.append(str(exc))
 
     # --- §5 is derived from §9; every library page named exists -------------
     body5 = secs.get(5, "")
@@ -1018,13 +1182,15 @@ def main() -> int:
         if f"docs/graph/libraries/{lib}.md" not in body5:
             fails.append(f"§5: silent about docs/graph/libraries/{lib}.md, which increment "
                          f"{', '.join(map(str, rows))} depends on — research it or say why not")
-    for lib in sorted(set(LIB_REF_RE.findall(text))):
+    # A ledger leaf belongs to the plan just as much as an inline row.
+    references = "\n".join([text, *(block for _, _, block in incs)])
+    for lib in sorted(set(LIB_REF_RE.findall(references))):
         if LIBRARIES.is_dir() and not (LIBRARIES / f"{lib}.md").is_file():
             fails.append(f"docs/graph/libraries/{lib}.md is named by the plan but does not exist (ingest-library)")
 
     # --- every decision the plan cites resolves to a filed decision ---------
     decisions = decision_files(decisions_dir)
-    for num in sorted(set(ADR_REF_RE.findall(text))):
+    for num in sorted(set(ADR_REF_RE.findall(references))):
         if f"ADR-{num}" not in decisions:
             fails.append(f"ADR-{num} is named by the plan but is not filed in "
                          f"{decisions_shown} — a decision that is not yet "
@@ -1032,7 +1198,11 @@ def main() -> int:
                          f"(`status: proposed`), not left as a number in a table")
     # Another repository's decision: its number is that repository's, so a
     # local file of the same number proves nothing. Named once, never checked.
-    external = dict.fromkeys(f"{name}:ADR-{num}" for name, num in QUALIFIED_ADR_RE.findall(text))
+    # A quoted external ID in test input is an example, not a dependency.
+    # This applies equally to inline rows and the plan's ledger leaves.
+    citations = "\n".join(line if not line.lstrip().startswith("- Tests to write (RED):")
+                          else re.sub(r"`[^`]*`", "", line) for line in references.splitlines())
+    external = dict.fromkeys(f"{name}:ADR-{num}" for name, num in QUALIFIED_ADR_RE.findall(citations))
     notes = [f"{ref} is external (another repository's decision): not checked here"
              for ref in external]
 

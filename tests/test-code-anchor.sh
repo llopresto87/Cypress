@@ -277,13 +277,22 @@ def x152(base):
 def x153(base):
     p = Plant(base, nested=True)
     write(p.dir, "src/a.py", "A = 2  # uncommitted work\n")
-    record(p)
+    # With a tracked gitlink, a dirty child appears in both repositories' status.
+    git(p.dir, "add", "-f", "vendor/lib")
+    git(p.dir, "commit", "-qm", "track child")
+    write(p.dir, "vendor/lib/lib.py", "L = 2\n")
+    recorded = record(p)
     r = tool(p, "--compare")
     check(r.out.rstrip("\n") == QUIET.format(n=2) and len(r.lines()) == 1,
           f"expected exactly the quiet line for two repositories — {r.ctx()}")
     n = len(r.out.rstrip("\n").encode("utf-8"))
     check(n <= ANCHOR_QUIET_MAX_BYTES, f"the quiet line is {n} B, over ANCHOR_QUIET_MAX_BYTES")
-    return f"nothing moved: exactly the quiet line ({n} B)"
+    check(recorded.out.count("(1 uncommitted)") == 2, f"child counted twice — {recorded.ctx()}")
+    write(p.dir, "vendor/lib/lib.py", "L = 3\n")
+    edited = tool(p, "--compare")
+    check(repo_lines(edited) == ["- vendor/lib: uncommitted: lib.py"],
+          f"only the child's file should have moved — {edited.ctx()}")
+    return f"nothing moved: exactly the quiet line ({n} B), then only the child's edit"
 
 
 @case("X154", "ANCHOR_NAMES_PATHS_WHEN_THE_COMMIT_MOVED")

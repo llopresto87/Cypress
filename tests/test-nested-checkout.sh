@@ -72,6 +72,20 @@ PY
   fi
 done
 
+# An outer host can keep invoking its installed hook after changing into a
+# separate checkout. Its script directory must not undo the walk's stop.
+mkdir -p "$WORK/outer/.claude" a/b/c/d/e/f/g/h
+cp .claude/{route,status}-hook.py "$WORK/outer/.claude/"
+python3 - "$WORK/outer/.claude" <<'PY' || fail "an outer installed hook crossed a project boundary"
+import os, runpy, sys
+from pathlib import Path
+for cwd in [Path.cwd(), Path.cwd() / 'a/b/c/d/e/f/g/h']:
+    os.chdir(cwd)
+    for name, function in [('route', 'find_lint'), ('status', 'find_register')]:
+        api = runpy.run_path(str(Path(sys.argv[1]) / (name + '-hook.py')))
+        assert api[function]()[0] is None, (cwd, name, api[function]())
+PY
+
 # --- (2) the plant's OWN artifact, at its own repo root, must still be found
 mkdir -p docs/graph/agents
 cp "$ROOT/agents/03-reviewer.md" docs/graph/agents/

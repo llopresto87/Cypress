@@ -470,3 +470,14 @@ fn a_toolkit_read_that_cannot_answer_later_is_empty_at_once() {
                    Some(Err(PasteError::TooLarge)), "waits {waits}");
     }
 }
+
+#[test]
+fn a_newer_selection_in_a_document_or_field_is_what_a_middle_click_pastes() {
+    let paste = |held: &str, shared, workspace| owned_primary_text(held.as_bytes(), shared, workspace);
+    // A field or the reader took PRIMARY after the console selection did.
+    assert_eq!(paste("name.txt", Some("rm -rf build"), Some("rm -rf build")), Ok(Some("name.txt".into())));
+    assert_eq!(paste("name.txt", None, None), Ok(Some("name.txt".into())));
+    // The console selection still holds it, or its pane has closed.
+    assert_eq!(paste("ls", Some("ls"), Some("ls")), Ok(Some("ls".into())));
+    assert_eq!(paste("ls", Some("ls"), None), Ok(None));
+}

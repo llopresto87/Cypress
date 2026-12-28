@@ -240,9 +240,9 @@ def serial_ids(r):
     lines = p.stderr.splitlines()
     return {l for i, l in enumerate(lines) if i and lines[i - 1] == SEP and ID.match(l)}
 
-def run(r, *args):
+def run(r, *args, observer=()):
     logs = r.parent / (r.name + "-logs")
-    p = subprocess.run([sys.executable, TOOL, "--repo", str(r), "-s", "tests",
+    p = subprocess.run([sys.executable, *observer, TOOL, "--repo", str(r), "-s", "tests",
                         "--logs", str(logs), *args],
                        capture_output=True, text=True, timeout=120)
     out = p.stdout + p.stderr
@@ -286,9 +286,8 @@ rc, out, _ = run(r, "--baseline", str(WORK / "base-all.txt"))
 check(rc == 1, "an equal failure COUNT with a new id passed: ids were not compared", out)
 
 # Unreadable shards fail closed, even with every failing id baselined.
-# The attempts are counted where the runner launches them, through --python: a
-# marker the test itself wrote counted only the attempts whose interpreter got
-# as far as the test before the kill, which a loaded machine does not promise.
+# Count launches in the parent. Under load a timeout can kill the child
+# before even a shell wrapper writes its first marker.
 hang = """
     import time, unittest
     class H(unittest.TestCase):
@@ -297,13 +296,27 @@ hang = """
 r = repo({"test_hang.py": hang})
 launches = r.parent / (r.name + "-hang-launches.txt")
 shim = r.parent / (r.name + "-python.sh")
-shim.write_text('#!/bin/sh\ncase " $* " in *" test_hang "*) printf x >> "%s" ;; esac\n'
-                'exec "%s" "$@"\n' % (launches, sys.executable))
-shim.chmod(0o755)
+shim.symlink_to(sys.executable)
+probe = """
+import runpy, subprocess, sys
+record = sys.argv[1]
+sys.argv = sys.argv[2:]
+launch = subprocess.Popen
+def observe(cmd, *args, **kwargs):
+    child = launch(cmd, *args, **kwargs)
+    if "test_hang" in cmd:
+        with open(record, "a", encoding="utf-8") as log:
+            print(cmd[0], file=log)
+    return child
+subprocess.Popen = observe
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
 rc, out, ids = run(r, "--timeout", "3", "--baseline", str(WORK / "base-all.txt"),
-                   "--python", str(shim))
-attempts = len(launches.read_text()) if launches.exists() else 0
+                   "--python", str(shim), observer=("-c", probe, str(launches)))
+started = launches.read_text().splitlines() if launches.exists() else []
+attempts = len(started)
 check(attempts == 2, f"a persistently hung shard ran {attempts} time(s); expected exactly 2", out)
+check(all(exe == str(shim) for exe in started), "the hung shard bypassed --python", out)
 check(rc == 1, f"a shard that timed out twice did not fail the run (exit {rc})", out)
 check("test_hang: timed out" in out, "the hung shard was not named as timed out", out)
 check(ids is not None and not any("test_hang" in i for i in ids),

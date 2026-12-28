@@ -69,9 +69,21 @@ case_verify_ledger_detail_cell_names_the_leaf() {
   # D5g: a row's leaf is its Detail cell, not the first .md token; a title
   # naming INSTALL.md leaves the rebuild exact.
   set -e; fixtures
-  flip "$TMP/multi/docs/plans/round.md" "| 3 | Refuse a duplicate batch |" "| 3 | Refuse a duplicate batch listed in INSTALL.md |"
+  local plan="$TMP/multi/docs/plans/round.md"
+  flip "$plan" "| 3 | Refuse a duplicate batch |" "| 3 | Refuse a duplicate batch listed in INSTALL.md |"
   vl "$TMP/multi"; rc 0
   ! grep -q 'INSTALL.md' <<<"$WOUT" || { echo "INSTALL.md from the title was read as a leaf: $WOUT"; return 1; }
+  # A row between two valid rows cannot disappear from an exact proof.
+  local next='| 4 | Report' missing='| 3a2 | Follow up | planned | `round/follow.md` |'
+  flip "$plan" "$next" "$missing"$'\n'"$next"
+  vl "$TMP/multi"; rc 1; names 'follow.md'
+  flip "$plan" "$missing" '| 3a2 | Follow up | planned |  |'
+  vl "$TMP/multi"; rc 1; names '3a2'; names 'Detail'
+  # Complete the conversion with a lettered final increment.
+  flip "$plan" '| 3a2 | Follow up | planned |  |'$'\n'"$next" '| 3a2 | Report'
+  flip "$TMP/multi/docs/plans/round/increment-04-d.md" '### Increment 4 ' '### Increment 3a2 '
+  flip "$TMP/multi/round.monolith.md" '### Increment 4 ' '### Increment 3a2 '
+  vl "$TMP/multi"; rc 0; names 4
 }
 
 collect_case D5b case_verify_ledger_changed_byte 'a changed byte names the leaf and offset'

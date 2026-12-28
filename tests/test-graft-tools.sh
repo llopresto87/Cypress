@@ -553,6 +553,15 @@ case_audit_kernel_currency_compose() {
   printf '{\n  "kernel_mode": "compose"\n}\n' > "$TMP/kplant/.cypress/seed.json"
   kaudit; [ "$krc" -eq 0 ] && grep -q "kernel: current" "$TMP/kout" && ! grep -q "!! KERNEL" "$TMP/kout" \
     || { cat "$TMP/kout"; fail "$why: a current compose plant must pass the kernel check, exit 0 (got $krc)"; }
+  # The generated import alone cannot prove a recorded plant rule survived.
+  printf '# Graft — kernel — 2026-10-15\n\n## Merged\n- `CLAUDE.md` — team rule\n' >"$TMP/record"
+  expect_rc 1 'LOST' -- python3 "$AUDIT" "$TMP/kplant" "$TMP/kseed" --record "$TMP/record" || return 1
+  echo 'Team rule' >>"$TMP/kplant/CLAUDE.md"
+  expect_rc 0 'KEPT' -- python3 "$AUDIT" "$TMP/kplant" "$TMP/kseed" --record "$TMP/record" || return 1
+  # Dropping only the import silently stops loading the team's hub.
+  cp "$TMP/kseed/core/AGENTS.md" "$TMP/kplant/CLAUDE.md"
+  kaudit; [ "$krc" -eq 1 ] && grep -q "KERNEL STALE: CLAUDE.md" "$TMP/kout" \
+    || { cat "$TMP/kout"; fail "$why: a seed kernel with no hub import passed"; }
   # a stale kernel under the import line still blocks
   printf '@AGENTS.md\n\n# kernel\nline one\nline three\n' > "$TMP/kplant/CLAUDE.md"
   kaudit; [ "$krc" -eq 1 ] && grep -q "KERNEL STALE: CLAUDE.md" "$TMP/kout" \
@@ -1997,6 +2006,347 @@ case_graft_record_shapes() {
 }
 collect_case GR-shapes case_graft_record_shapes "GRAFT_RECONCILES_RECORD_SHAPES: reviewed conversion, unchanged project decisions, incompatible forms and failing readers"
 
+case_graft_plan_and_index() {
+  python3 -IB - "$ROOT" "$TMP" <<'PY'
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+
+tools = Path(sys.argv[1]) / 'tools'
+plant = Path(sys.argv[2]).resolve() / 'records'
+graph = plant / 'docs/graph'
+backup = plant.parent / 'originals'
+shapes = runpy.run_path(str(tools / 'graft-shapes.py'))
+
+def put(rel, text):
+    p = graph / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(text.encode())
+    return p
+
+def review(rc, *args):
+    result = subprocess.run([sys.executable, '-IB', tools / 'graft-shapes.py', plant, '--json', *args],
+                            capture_output=True, text=True)
+    assert result.returncode == rc, (result.stderr, result.stdout[:1000])
+    if rc != 2:
+        return json.loads(result.stdout)
+
+spec = put('specs/SPEC-0001-forms.md',
+           '---\nstatus: draft\nstatus_date: 2026-03-22\n---\n# SPEC-0001\n## 0. Metadata\n- **Contract form:** kinds\n')
+header = '| ID | Title | Owner | Status | Notes |\r\n|---|---|---|---|---|\r\n'
+row = '| SPEC-0001 | implemented \\| forms | team |  implemented  | keep implemented |'
+example = '~~~\r\n' + header + row + '\r\n~~~\r\n'
+index = put('specs/index.md', example + header + row)
+zero = '## 0. Metadata\r\n- Project: forms\r\n'
+nine = ('## 9. Plan\r\n| 035d4 | [detail](plans/grill/leaf.md) |\r\n'
+        '### Increment 2 — inline\r\n- Phase: prose\r\n- Depends on: none\r\n')
+plan = put('plans/grill.md', zero + nine)
+leaf = put('plans/grill/leaf.md', '### Increment 35d4 — old\n- Phase: RED, then GREEN\n- Depends on: none\n')
+ledger = put('plans/spawns.jsonl', '{"role":"tester","task":"increment 35d4"}\n')
+assert 'spawn_id' in subprocess.run([sys.executable, '-IB', tools / 'graft-shapes.py', plant],
+                                    capture_output=True, text=True).stderr
+ledger.write_text('{"spawn_id":"old","role":"tester","task":"increment 35d4"}\n')
+original = {p: p.read_bytes() for p in (spec, index, plan, leaf, ledger)}
+report = review(1)
+assignments = runpy.run_path(str(tools / 'graft-assignments.py'))
+assert report['assignments'] == assignments['summary'](plant)
+notice = assignments['notice'](report['assignments'])
+plain = subprocess.run([sys.executable, '-IB', tools / 'graft-shapes.py', plant], capture_output=True, text=True)
+assert plain.returncode == 1 and notice and notice in plain.stdout
+assert report == review(1) and report['approval']
+assert all(p.read_bytes() == data for p, data in original.items())
+assert {r['kind'] for r in report['records'] if r['action'] == 'migrate'} == {'plan', 'spec-index'}
+assert '35d4' in next(r['reason'] for r in report['records'] if r['kind'] == 'plan')
+try:
+    shapes['check'](plant, plant.parent / 'shapes-before.json')
+except ValueError as exc:
+    assert all(s in str(exc) for s in ('graft-shapes.py', 'from 36', 'SPEC-0001 implemented -> draft'))
+else:
+    raise AssertionError('unreviewed migrations cleared rehearsal')
+assert json.loads((plant.parent / 'shapes-before.json').read_text()) == report
+
+opts = ['--apply', report['approval'], '--steward-ratified', '--backup-dir', backup]
+for p, extra in [(index, b'  '), (leaf, b'new evidence\n'), (ledger, b'{}\n')]:
+    p.write_bytes(original[p] + extra)
+    review(2, *opts)
+    assert not backup.exists() and p.read_bytes() == original[p] + extra
+    p.write_bytes(original[p])
+applied = review(0, *opts)
+for p in (plan, index):
+    assert (backup / p.relative_to(plant)).read_bytes() == original[p]
+assert index.read_bytes() == (example + header + row.replace('  implemented  ', '  draft  ')).encode()
+for label in (b'Design readiness', b'Build sheets'):
+    assert plan.read_bytes().count(b'- ' + label + b': from 36\r\n') == 1
+history = b'- Legacy increments: 35d4, 2\r\n'
+assert plan.read_bytes().count(history) == 1
+assert plan.read_bytes().endswith(nine.encode())
+assert all(p.read_bytes() == original[p] for p in (spec, leaf, ledger))
+assert not applied['approval'] and applied == shapes['check'](plant) == review(0)
+
+# The first addition may be below both floors, even before 36 exists.
+# Replay it on an old numeric-only graft with and without a governed row.
+adopted = plan.read_bytes()
+numeric = adopted.replace(history, b'')
+anchor = b'### Increment 36\r\n- Phase: prose\r\n- Depends on: none\r\n'
+sibling = ('### Increment 35d5\r\n- Phase: GREEN\r\n'
+           '- Design: consequential — boundary\r\n- Files touched: src/parser.py\r\n'
+           '- Spec contracts: none\r\n- Depends on: none\r\n').encode()
+
+def drive(rc):
+    run = subprocess.run([sys.executable, '-IB', tools / 'cycle.py', '--plan', plan, '--unit', 'u'],
+                         capture_output=True, text=True, cwd=plant)
+    assert run.returncode == rc, (run.stdout, run.stderr)
+    return run.stdout + run.stderr
+
+plan.write_bytes(numeric)
+before, proposed = shapes['survey'](plant)[1]['docs/graph/plans/grill.md']
+assert before == numeric == proposed.replace(history, b'', 1) and history in proposed
+# An omitted dependency cannot grant an independent lane, even on a
+# migrated plan. Give the floor tests below explicit roots.
+plan.write_bytes(adopted + sibling.replace(b'- Depends on: none\r\n', b''))
+assert 'dependency defects' in drive(2)
+plan.write_bytes(numeric + sibling)
+assert 'Legacy increments' in drive(2)
+assert review(1)['approval']  # a reviewed list is required
+for prefix, suffix in ((adopted, b''), (adopted, anchor), (adopted + anchor, b''), (numeric + anchor, b'')):
+    plan.write_bytes(prefix + sibling + suffix)
+    assert not shapes['check'](plant)['approval']
+    out = drive(0)
+    assert 'held: increment 35d5 — design readiness: build sheet:' in out, out
+    assert 'held: increment 35d4 ' not in out
+    for bad in (b'build', b'GREEN then RED'):
+        plan.write_bytes(prefix + sibling.replace(b'GREEN', bad) + suffix)
+        assert 'increment 35d5: invalid Phase:' in drive(2)
+        report, changes = shapes['survey'](plant)
+        assert not changes and any(r['action'] == 'block' and '35d5' in r['reason'] for r in report['records'])
+plan.write_bytes(adopted)
+assert leaf.read_bytes() == original[leaf] and review(0) == applied
+
+# Extend only the seed hook under a ratified migration. A shared matcher,
+# private command or unrelated permission cannot be widened or disclosed.
+settings = plant / '.claude/settings.json'
+settings.parent.mkdir()
+seed_settings = json.loads((tools.parent / 'integrations/claude-code/settings.json').read_bytes())
+group, = seed_settings['hooks']['PostToolUse']
+original_hook = dict(group, matcher='Read|Skill')
+local = {'hooks': {'PostToolUse': [original_hook]}, 'private': 'private-marker'}
+settings.write_text(json.dumps(local))
+hook = review(1)
+assert hook['approval'] and 'private-marker' not in json.dumps(hook)
+original_hook['hooks'].append({'type': 'command', 'command': 'keep-local'})
+settings.write_text(json.dumps(local))
+assert review(1)['approval'] is None
+original_hook['hooks'].pop()
+settings.write_text(json.dumps(local))
+review(0, '--apply', hook['approval'], '--steward-ratified', '--backup-dir', plant.parent / 'matcher-backup')
+assert json.loads(settings.read_text()) == dict(local, hooks={'PostToolUse': [group]})
+assert review(0) == applied
+settings.write_text(json.dumps(local).replace('python3 -S', 'python3.14 -S'))
+assert review(1)['approval']
+settings.unlink()
+archive = put('specs/archive/specs/SPEC-0002-old.md', spec.read_text())
+assert review(1)['approval'] is None
+archive.unlink()
+
+# Only the absent floor moves. A new plan's explicit floors stand.
+plan.write_text(zero + '- Design readiness: from 36\r\n' + nine)
+change = shapes['survey'](plant)[1]['docs/graph/plans/grill.md'][1]
+assert change.replace(b'- Build sheets: from 36\r\n' + history, b'', 1) == plan.read_bytes()
+leaf.write_text('### Increment 35d4 — valid\n- Phase: GREEN\n')
+both = '- Design readiness: from 1\r\n- Build sheets: from 1\r\n'
+plan.write_text(zero + both + nine)
+assert not shapes['check'](plant)['approval']
+
+def blocked(path, data):
+    saved = path.read_bytes()
+    path.write_bytes(data.encode())
+    proposal, _ = shapes['survey'](plant)
+    assert not proposal['approval'] and any(r['action'] == 'block' for r in proposal['records']), data
+    assert path.read_bytes() == data.encode()
+    path.write_bytes(saved)
+
+blocked(leaf, '### Increment 35d4 — active\n- Phase: build\n')
+blocked(plan, zero + '- Design readiness: from 0\r\n' + nine)
+blocked(plan, zero + '- Build sheets: from 36\r\n' + nine)
+blocked(plan, zero + '- Design readiness: from 36\r\n- Build sheets: from 35d4\r\n' + nine)
+blocked(plan, zero + both + both + nine)
+blocked(plan, zero + nine + '### Increment 02 — duplicate\r\n')
+blocked(plan, zero + nine + '### Increment 50A — unreadable\r\n')
+blocked(plan, zero + nine + '## 10. Notes\r\n### Increment 50 — misplaced\r\n')
+blocked(plan, zero + nine + '| 50 | missing target |\r\n')
+blocked(plan, zero + nine.replace('leaf.md)', 'leaf.md) or grill/other.md'))
+blocked(plan, zero + nine.replace('leaf.md', 'missing.md'))
+blocked(plan, zero + zero + nine)
+blocked(index, header + row + '\r\n' + row)
+blocked(index, header.replace('Owner', 'Status') + row)
+blocked(index, header + row.replace('  implemented  ', ' implemented pending review '))
+blocked(index, header + row.replace('SPEC-0001', 'SPEC-00010'))
+blocked(index, header + row.replace('SPEC-0001', 'SPEC-0002'))
+blocked(index, header + row.replace('team |', 'team | extra |'))
+blocked(spec, spec.read_text().replace('status: draft', 'status: draft\nstatus: active'))
+index.write_bytes(original[index])
+put('specs/SPEC-0001-other.md', spec.read_text())
+assert review(1)['approval'] is None
+PY
+}
+collect_case GR-plan-index case_graft_plan_and_index "GRAFT_RECONCILES_RECORD_SHAPES: review only the status cell and forward floors, keep history and refuse ambiguity"
+
+case_graft_ordinary_index_tables() {
+  python3 -IB - "$ROOT" "$TMP" <<'PY'
+from pathlib import Path
+import runpy
+import sys
+
+tools = Path(sys.argv[1]) / 'tools'
+plant = Path(sys.argv[2]).resolve() / 'tables'
+graph = plant / 'docs/graph'
+shapes = runpy.run_path(str(tools / 'graft-shapes.py'))
+
+def put(rel, text):
+    p = graph / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+    return p
+
+spec = put('specs/SPEC-0001-a.md', '---\nstatus: active\nstatus_date: 2026-01-01\n---\n# SPEC-0001\n## 0. Metadata\n- **Owner:** x\n')
+head = '| ID | Title | Status |\n|---|---|---|\n'
+rel = 'docs/graph/specs/index.md'
+
+def survey(text):
+    put('specs/index.md', text)
+    report, changes = shapes['survey'](plant)
+    rows = {r['path']: r for r in report['records']}
+    return rows[rel], changes.get(rel), rows
+
+quiet = [head + row + '\n' for row in (
+    '| [SPEC-0001](SPEC-0001-a.md) | A | active |', '| `SPEC-0001` | A | active |',
+    '| **SPEC-0001** | A | Active |', '| SPEC-0001 | A | active (partial) |',
+    '| SPEC-0001 | A | — |', '| SPEC-0002 | planned, no file yet | draft |',
+    '| SPEC-0002 | planned | planned |', '| — | — | — |', '| | | |', '| TBD | later | |')]
+quiet += ['| Spec | Status |\n|---|---|\n| [A](SPEC-0001-a.md) | active |\n',
+          head + '| SPEC-0001 | A | active |\n\n## Supersession history\n\n' + head + '| SPEC-0001 | A | draft |\n',
+          '## History\n\n' + head + '| SPEC-0001 | A | draft |\n\n## Catalog\n\n' + head + '| SPEC-0001 | A | active |\n',
+          head + '| SPEC-0001 | A | active |\n\n## Reviews\n\n' + head + '| SPEC-0001 | A | draft |\n',
+          '| ID | Title |\n|---|---|\n| SPEC-0001 | A |\n']
+bad = []
+for text in quiet:
+    row, change, _ = survey(text)
+    if row['action'] != 'retain' or change:
+        bad.append((text.splitlines()[-1], row['action'], row['reason']))
+assert not bad, bad
+for cell, want in (('draft', 'active'), ('Draft', 'active'), ('**draft**', '**active**'), ('`draft`', '`active`')):
+    row, change, _ = survey(head + f'| [SPEC-0001](SPEC-0001-a.md) | A | {cell} |\n')
+    assert row['action'] == 'migrate' and change[1].decode().endswith(f'| A | {want} |\n'), (cell, row)
+for text in (head + '| `SPEC-0001` | A | draft (partial) |\n', head + '| SPEC-0001 | A | wip |\n',
+             head + '| SPEC-0002 | B | implemented |\n', head + '| SPEC-00010 | B | draft |\n',
+             head + '| SPEC-0001 | A | active |\n| [SPEC-0001](SPEC-0001-a.md) | A | draft |\n'):
+    row, change, _ = survey(text)
+    assert row['action'] == 'block' and not change, (text, row)
+# A blocked spec file is reported once, on the file. The index does not claim it is missing.
+spec.write_text('---\nstatus: active\n---\n# SPEC-0001\n')
+row, _, rows = survey(head + '| SPEC-0001 | A | active |\n')
+assert rows['docs/graph/specs/SPEC-0001-a.md']['action'] == 'block' and row['action'] == 'retain', row
+spec.unlink()
+(graph / 'specs/index.md').unlink()
+
+# A note that names an existing §9 row is not a second increment.
+floors = '## 0. Metadata\n- Design readiness: from 1\n- Build sheets: from 1\n'
+nine = '## 9. Plan\n### Increment 1 — a\n- Phase: RED\n'
+for tail, want in (('## 15. Changelog\n### Increment 1 — retro notes\nWent well.\n', 'retain'),
+                   ('## 15. Changelog\n### Increment 1 — rewrite\n- Phase: GREEN\n', 'block'),
+                   ('## 10. Notes\n### Increment 50 — misplaced\n', 'block')):
+    put('plans/grill.md', floors + nine + tail)
+    report, _ = shapes['survey'](plant)
+    row, = [r for r in report['records'] if r['kind'] == 'plan']
+    assert row['action'] == want, (tail, row)
+
+# The rehearsal names the backup the installer left beside a changed index.
+run_tool = runpy.run_path(str(tools / 'graft-run.py'))
+class Run:
+    seed = tools.parent
+verdict, why = run_tool['check_rootstock'](Run(), dict(
+    audit=(0, '0 knowledge overwrite'), before={}, after={'docs/graph/index.md': ' M'}))
+assert verdict == 'BLOCK' and 'no backup' not in why and 'index.md.bak-' in why, why
+PY
+}
+collect_case GR-index-tables case_graft_ordinary_index_tables "GRAFT_RECONCILES_RECORD_SHAPES: ordinary index tables and plan notes pass, real disagreements block"
+
+case_graft_composed_kernel() {
+  set -e
+  local p="$TMP/composed" ready="$ROOT/tools/graft-ready.py" old=v10.0.0
+  mkdir -p "$p"
+  printf '# Team rules\nKeep the change log.\n' >"$TMP/hub"
+  cp "$TMP/hub" "$p/AGENTS.md"
+  bash "$ROOT/install.sh" claude-code --kernel-mode compose --project-dir "$p" >"$TMP/compose.log" 2>&1
+  cp "$p/CLAUDE.md" "$TMP/wanted"
+  { printf '@AGENTS.md\n\n'; git -C "$ROOT" show "$old:core/AGENTS.md"; } >"$TMP/prior"
+  cp "$TMP/prior" "$p/CLAUDE.md"
+  python3 - "$p/.cypress/seed.json" "${old#v}" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+p.write_text(json.dumps(dict(json.loads(p.read_bytes()), version=sys.argv[2])))
+PY
+  local run
+  for run in first repeat; do
+    bash "$ROOT/install.sh" claude-code --keep-diverged --project-dir "$p" >"$TMP/$run.log" 2>&1
+    cmp "$TMP/hub" "$p/AGENTS.md"
+    cmp "$TMP/wanted" "$p/CLAUDE.md"
+    cmp "$TMP/prior" "$p"/CLAUDE.md.bak-*
+    [ ! -e "$p/docs/graph/plans/adopted-instructions.md" ]
+  done
+  expect_rc 0 'workflow PASS' -- python3 "$ready" "$p" "$ROOT"
+  # A previous partial graft may already have advanced the stamp.
+  cp "$TMP/prior" "$p/CLAUDE.md"
+  expect_rc 1 'CLAUDE.md' -- python3 "$ready" "$p" "$ROOT"
+  bash "$ROOT/install.sh" claude-code --keep-diverged --project-dir "$p" >"$TMP/recover.log" 2>&1
+  cmp "$TMP/wanted" "$p/CLAUDE.md"
+  echo 'Local instructions belong to this team.' >>"$p/CLAUDE.md"
+  cp "$p/CLAUDE.md" "$TMP/edited"
+  bash "$ROOT/install.sh" claude-code --keep-diverged --project-dir "$p" >"$TMP/edited.log" 2>&1
+  cmp "$TMP/edited" "$p/CLAUDE.md"
+  cmp "$TMP/hub" "$p/AGENTS.md"
+  [ ! -e "$p/docs/graph/plans/adopted-instructions.md" ]
+
+  # A standing deviation covers the local rule, never an import of the
+  # shared kernel itself. Reject the incompatible switch before any write.
+  mkdir -p "$p/docs/graph/nodes"
+  cat > "$p/docs/graph/nodes/deviation.release.md" <<'MD'
+---
+id: deviation.release
+kind: deviation
+status: standing
+status_date: 2026-03-03
+departs_from: kernel.body
+ends_when: release freeze ends
+---
+Keep the team rule.
+MD
+  expect_rc 0 'workflow PASS' -- python3 "$ready" "$p" "$ROOT"
+  gr_sum "$p" > "$TMP/composed.before"
+  expect_rc 1 'self-import' -- bash "$ROOT/install.sh" claude-code --kernel-mode replace --keep-diverged --project-dir "$p"
+  gr_sum "$p" > "$TMP/composed.after"
+  cmp "$TMP/composed.before" "$TMP/composed.after"
+  grep -Eq '"kernel_mode"[[:space:]]*:[[:space:]]*"compose"' "$p/.cypress/seed.json"
+
+  # Once the local edit is reconciled, replace can retire the hub normally.
+  cp "$TMP/wanted" "$p/CLAUDE.md"
+  bash "$ROOT/install.sh" claude-code --kernel-mode replace --keep-diverged --project-dir "$p" >"$TMP/replace.log" 2>&1
+  cmp "$TMP/hub" "$p"/AGENTS.md.bak-*
+  [ -f "$p/docs/graph/plans/adopted-instructions.md" ]
+  [ "$p/AGENTS.md" -ef "$p/CLAUDE.md" ]
+  cmp "$ROOT/core/AGENTS.md" "$p/CLAUDE.md"
+  if grep -q '"kernel_mode"' "$p/.cypress/seed.json"; then fail "replace retained the compose stamp"; fi
+  expect_rc 0 'workflow PASS' -- python3 "$ready" "$p" "$ROOT"
+  # Replay the broken layout left by older installers under a replace stamp.
+  cp "$TMP/edited" "$p/CLAUDE.md"
+  expect_rc 1 'self-import' -- python3 "$ready" "$p" "$ROOT"
+  tail -n +3 "$TMP/edited" > "$p/CLAUDE.md"
+  expect_rc 0 'workflow PASS' -- python3 "$ready" "$p" "$ROOT"
+}
+collect_case GL-compose case_graft_composed_kernel "compose mode advances pristine kernels and keeps authored instructions across repeated grafts"
+
 case_graft_adopts_workflow() {
   set -e
   local p="$TMP/ready" g="$TMP/ready/docs/graph" ready="$ROOT/tools/graft-ready.py"
@@ -2006,6 +2356,40 @@ case_graft_adopts_workflow() {
   bash "$ROOT/install.sh" claude-code --project-dir "$p" >"$TMP/first.log" 2>&1
   grep -q 'GROW IN FULL' "$TMP/first.log"
   expect_rc 0 'workflow PASS' -- python3 "$ready" "$p" "$ROOT"
+  # A working hook can still print context with a missing or older router.
+  # Check the graph and the independent Claude copy before adopting engines.
+  local tool
+  for tool in docs/graph/agent-lint.py .claude/agent-lint.py .claude/frontmatter.py; do
+    mv "$p/$tool" "$TMP/router.saved"
+    expect_rc 1 "$tool" -- python3 "$ready" "$p" "$ROOT"
+    mv "$TMP/router.saved" "$p/$tool"
+  done
+  git -C "$ROOT" show "$old:integrations/claude-code/agent-lint.py" >"$TMP/old-router"
+  echo '# Project routing note' >>"$TMP/old-router"
+  cp "$TMP/old-router" "$g/agent-lint.py"
+  expect_rc 1 'docs/graph/agent-lint.py' -- python3 "$ready" "$p" "$ROOT" --adopt-engines-from "$old"
+  cmp "$TMP/old-router" "$g/agent-lint.py"
+  cp "$p/.claude/agent-lint.py" "$g/agent-lint.py"
+  # Losing an entire projection directory must fail just as losing one file does.
+  local folder
+  for folder in agents skills; do
+    mv "$p/.claude/$folder" "$TMP/$folder.saved"
+    expect_rc 1 ".claude/$folder" -- python3 "$ready" "$p" "$ROOT"
+    [ ! -e "$p/.claude/$folder" ]
+    mv "$TMP/$folder.saved" "$p/.claude/$folder"
+  done
+  # Reproduce the old behavior without depending on a release tag.
+  # Keep SessionStart, Read and the matcher. Drop only the Bash observations.
+  local hook="$p/.claude/compact-hook.py"
+  sed 's/return shell_paths(data, cwd)/return []/' "$hook" > "$TMP/old-compact.py"
+  if cmp -s "$hook" "$TMP/old-compact.py"; then
+    echo "fixture: failed to remove Bash observation"
+    return 1
+  fi
+  cp "$TMP/old-compact.py" "$hook"
+  expect_rc 1 '.claude/compact-hook.py' -- python3 "$ready" "$p" "$ROOT"
+  cmp "$hook" "$TMP/old-compact.py"
+  cp "$ROOT/integrations/claude-code/compact-hook.py" "$hook"
   cp "$g/protocols/test-first.md" "$TMP/test-first.saved"
   rm "$g/protocols/test-first.md"
   expect_rc 1 'protocols/test-first.md' -- python3 "$ready" "$p" "$ROOT"
@@ -2032,7 +2416,7 @@ PY
   cp "$g/spec-lint.py" "$TMP/old-reader"
   mkdir -p "$g/plans" "$g/nodes"
   echo '# Plant fact' >"$g/nodes/project.md"
-  echo '{"id":"earlier"}' >"$g/plans/spawns.jsonl"
+  echo '{"spawn_id":"earlier"}' >"$g/plans/spawns.jsonl"
   bash "$ROOT/install.sh" claude-code --keep-diverged --project-dir "$p" >"$TMP/again.log" 2>&1
   grep -q 'Graft placement only' "$TMP/again.log"
   if grep -q 'GROW IN FULL' "$TMP/again.log"; then fail 'graft told to regrow'; fi
@@ -2044,11 +2428,17 @@ PY
   cmp "$g/spec-lint.py" "$TMP/old-reader"
   grep -q '^LOCAL = True' "$g/grill-lint.py"
   cp "$KG/grill-lint.py" "$g/grill-lint.py"
+  echo '# local recovery policy' >> "$hook"
+  cp "$hook" "$TMP/custom-compact.py"
+  expect_rc 1 '.claude/compact-hook.py' -- python3 "$ready" "$p" "$ROOT" --adopt-engines-from "$old"
+  cmp "$hook" "$TMP/custom-compact.py"
+  cmp "$g/spec-lint.py" "$TMP/old-reader"
+  cp "$ROOT/integrations/claude-code/compact-hook.py" "$hook"
   expect_rc 0 'workflow PASS' -- python3 "$ready" "$p" "$ROOT" --adopt-engines-from "$old"
   cmp "$g"/spec-lint.py.bak-* "$TMP/old-reader"
   grep -Fxq 'TEST_GLOBS = ["checks/**/*.py"]' "$g/spec-lint.py"
   grep -Fxq '# Plant fact' "$g/nodes/project.md"
-  grep -Fxq '{"id":"earlier"}' "$g/plans/spawns.jsonl"
+  grep -Fxq '{"spawn_id":"earlier"}' "$g/plans/spawns.jsonl"
   expect_rc 0 'workflow PASS' -- python3 "$ready" "$p" "$ROOT"
   expect_rc 0 'workflow PASS' -- python3 "$ready" "$p" "$ROOT" --adopt-engines-from "$old"
   cmp "$g"/spec-lint.py.bak-* "$TMP/old-reader"
@@ -2061,6 +2451,39 @@ PY
 }
 
 collect_case GR-ready case_graft_adopts_workflow "GRAFT_ADOPTS_THE_INSTALLED_WORKFLOW: reconcile configured engines before handoff, refuse unknown logic, stale helpers and stale projections"
+
+case_graft_partial_install() {
+  set -e
+  local p="$TMP/partial" st="$TMP/selected" lost="$TMP/unstamped" rc=0
+  local view=.claude/skills/test-first/SKILL.md node=docs/graph/protocols/brainstorm.md
+  mkdir "$p"
+  sgit -C "$p" init -q
+  bash "$ROOT/install.sh" claude-code prime-agent --project-dir "$p" >"$TMP/partial.log" 2>&1
+  # Only Prime is being placed. Claude still belongs to the resulting install.
+  mv "$p/$view" "$TMP/skill.saved"
+  python3 "$RUN" "$p" "$ROOT" --stage "$st" --tools=prime-agent >"$st.log" 2>&1 || rc=$?
+  [ "$rc" = 1 ]
+  grep -q '^install: install.sh prime-agent --keep-diverged exited 0' "$st.log"
+  [ ! -e "$st/partial/$view" ]
+  grep -q '^graft.gate.workflow: BLOCK .*claude-code' "$st.log"
+  grep -q '^graft.gate.projection-drift: BLOCK .*claude-code' "$st.log"
+  grep -q 'test-first/SKILL.md' "$st/graft-run-logs/hook-check.txt"
+  grep -q '^graft.gate.recreated-nodes: PASS' "$st.log"
+  mv "$TMP/skill.saved" "$p/$view"
+
+  # A clone can lose the stamp while retaining the graph and a deliberate deletion.
+  mv "$p/.cypress/seed.json" "$TMP/stamp.saved"
+  mv "$p/$node" "$TMP/node.saved"
+  rc=0
+  python3 "$RUN" "$p" "$ROOT" --stage "$lost" --tools=claude-code,prime-agent >"$lost.log" 2>&1 || rc=$?
+  [ "$rc" = 1 ]
+  grep -Fxq "$node" "$lost/partial/.cypress/recreated-nodes.txt"
+  grep -q "^graft.gate.recreated-nodes: BLOCK .*$node" "$lost.log"
+  grep -q '^graft.gate.workflow: PASS' "$lost.log"
+  grep -q '^graft.gate.projection-drift: PASS' "$lost.log"
+  [ ! -e "$p/$node" ] && [ ! -e "$p/.cypress/seed.json" ]
+}
+collect_case GR-partial case_graft_partial_install "a partial placement checks every recorded host and a missing stamp cannot hide a restored protocol"
 
 case_graft_codex_workflow() {
   set -e
@@ -2468,6 +2891,20 @@ case_audit_source_loss_is_found_at_its_owner() {
     cp "$p/$f" "$p/$f.bak-20261201-010101"
     rc="$(ga_audit "$p" "$d/audit-gen.out")"
     [ "$rc" = 0 ] || { echo "$f: an unchanged generated section reads as a loss (exit $rc): $(flat "$d/audit-gen.out")"; return 1; }
+    if [ "$f" = .claude/agents/03-reviewer.md ]; then
+      # A competing node repeats its binding. Even a different last value
+      # cannot make the first reviewer claim disappear from attribution.
+      local other="$p/docs/graph/method/g1-other.md" target
+      for target in agent.reviewer agent.implementer; do
+        awk -v target="$target" '{sub("method.g1-delta", "method.g1-other"); print}
+             /^adapts:/ {print "adapts: " target}' "$p/docs/graph/method/g1-delta.md" >"$other"
+        rc="$(ga_audit "$p" "$d/audit-repeated.out")"
+        [ "$rc" = 1 ] && grep -A6 'FF-overwritten plant customization' "$d/audit-repeated.out" | grep -Fq "$f.bak-20261201-010101" \
+          || { echo "repeated adapts ending with $target hid the backup: $(flat "$d/audit-repeated.out")"; return 1; }
+      done
+      mv "$other" "$d/other.saved"
+      [ "$(ga_audit "$p" "$d/audit-repaired.out")" = 0 ] || { cat "$d/audit-repaired.out"; return 1; }
+    fi
     for mut in duplicate-before wrong-role edited-block counterfeit-heading text-after; do
       python3 - "$p/$f" "$p/$f.bak-20261201-010101" "$mut" "$line" <<'PY'
 import re, sys
@@ -2633,7 +3070,7 @@ dn_brief() {  # dn_brief <plant> <out>: the Prime child brief of the implementer
   local rc=0 made=0   # a brief outside a Prime plant is refused; the marker directory stands in and goes again
   printf 'part\n' > "$1/part.tmp"
   [ -d "$1/.prime/agent" ] || { mkdir -p "$1/.prime/agent"; made=1; }
-  ( cd "$1" && python3 docs/graph/brief.py --spawn-id dn.1 --task t --route r --charter --part part.tmp --role implementer ) >"$2" 2>"$2.err" || rc=$?
+  ( cd "$1" && python3 docs/graph/brief.py --spawn-id "dn.${2##*/}" --task t --route r --charter --part part.tmp --role implementer ) >"$2" 2>"$2.err" || rc=$?
   rm -f "$1/part.tmp"; [ "$made" = 0 ] || rmdir "$1/.prime/agent" "$1/.prime" 2>/dev/null || true
   [ "$rc" = 0 ] || { echo "harness: brief.py exit $rc in $1: $(flat "$2.err")"; return 1; }
 }

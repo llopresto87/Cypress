@@ -91,8 +91,8 @@ rc=0; out="$(C "$P3" --unit u 2>&1)" || rc=$?
   || bad "X510 CYCLE_DRIVER_CHECKS_THE_RED_HASHES" "rc $rc: $out"
 G "$P3" commit -q --allow-empty -m "feat(core): ALPHA — implements SPEC-0001" && G "$P3" commit -q --allow-empty -m "feat(core): BETA — implements SPEC-0001"
 rc=0; out="$(C "$P3" --unit u 2>&1)" || rc=$?
-! grep -q '^mismatch:' <<<"$out" && [[ $rc -eq 0 ]] \
-  && ok "X510 CYCLE_DRIVER_CHECKS_THE_RED_HASHES: once the own GREEN commits, the files are not checked" \
+[[ $rc -eq 1 && $(grep -c '^mismatch:' <<<"$out") -eq 2 ]] && ! grep -q '^expected-red: alpha.case_one' <<<"$out" \
+  && ok "X510 CYCLE_DRIVER_CHECKS_THE_RED_HASHES: landing retires expected failures but preserves proof" \
   || bad "X510 CYCLE_DRIVER_CHECKS_THE_RED_HASHES (committed)" "rc $rc: $out"
 
 # X510 a RED committed on its own stays a live lane until its own GREEN commits
@@ -582,6 +582,7 @@ now = datetime.now(timezone.utc)
 cases = [dict(at=(now + timedelta(days=1)).isoformat()), dict(at=now.replace(tzinfo=None).isoformat())]
 cases += [dict(at=now.isoformat(), fresh_for=t) for t in (0, -1, True, 600.5, "600", None)]
 cases += [dict(by=[]), dict(proof="behavioral-test:v1")]  # invalid, or an old automatic gate pass
+cases += [dict(inputs=[]), dict(env=12), dict(command=""), dict(external=None)]
 for change in cases:
     verdict, why = cycle.ledger_verdict(ledger, {row["id"]}, [], [row | change])
     if verdict != "run":
@@ -802,9 +803,9 @@ GATE
   ! grep -q 'precheck 3,4' "$T/group.brief" || exit 1
   [[ $(C "$P" --unit u | grep -c '^in flight: increment [34] — fallback') == 2 ]] || exit 1
   rm "$log"; G "$P" checkout -q -- docs/graph/plans/grill.md
-  write_brief 'impl.`data`' || exit 1
-  ! grep -q 'precheck 3,4' "$T/group.brief" || exit 1
-  rm "$log"; write_brief impl.a || exit 1
+  if write_brief 'impl.`data`'; then exit 1; fi
+  grep -q 'spawn-id' "$T/group.err" && [[ ! -s "$log" ]] || exit 1
+  write_brief impl.a || exit 1
   grep -q 'precheck 3,4 .*--spawn impl.a --by implementer.*--rerun' "$T/group.brief" || exit 1
   mkdir -p "$P/src"; echo alpha > "$P/src/alpha.py"; echo beta > "$P/src/beta.py"
   touch "$P"/src/b{1..6}
@@ -821,9 +822,10 @@ GATE
   echo bad >>"$P/tests/test_beta.sh"; refuses 3,4; G "$P" checkout -q -- tests/test_beta.sh
   edit "$PL" 'sh beta.sh' 'sh alpha.sh'; refuses 3,4; G "$P" checkout -q -- docs/graph/plans/grill.md
   # Unchanged RED bytes do not imply an unchanged set of test IDs.
-  C "$P" record-red 1 --unit u --file tests/test_alpha.sh --test alpha.other >/dev/null
+  if C "$P" record-red 1 --unit u --file tests/test_alpha.sh --test alpha.other 2>/dev/null; then exit 1; fi
+  C "$P" record-red 1 --unit u --file tests/test_alpha.sh --test alpha.other --ruling R2 >/dev/null || exit 1
   refuses 3,4
-  C "$P" record-red 1 --unit u --file tests/test_alpha.sh --test alpha.case_one >/dev/null
+  C "$P" record-red 1 --unit u --file tests/test_alpha.sh --test alpha.case_one --ruling R3 >/dev/null || exit 1
   # The first command changes the last row's sheet. The second command
   # of the first row is already outside the approved assignment.
   cp "$log" "$U/original"; rm "$log"
@@ -882,7 +884,7 @@ GATE
   state="$(C "$P" --unit u --next)" || exit 1
   [[ $(grep -c '^in flight: increment [34] ' <<<"$state") == 2 ]] || exit 1
   state="$(C "$P" --unit replacement --next)" || exit 1
-  ! grep -q '^in flight:' <<<"$state" || exit 1
+  [[ $(grep -c '^in flight: increment [34] ' <<<"$state") == 2 ]] || exit 1
   grep -q '^ready RED tester: increments 1, 2, 8 ' <<<"$state" || exit 1
   cp "$P/docs/graph/plans/spawns.jsonl" "$U/dup"; cat "$U/dup" >> "$P/docs/graph/plans/spawns.jsonl"
   refuses 3,4
@@ -919,6 +921,9 @@ printf -- '---\nid: crosscut.gate\ntier: 2\ntrust: true\nkind: crosscut\norigin:
   P="$T/mechanical"; cp -R "$T/split" "$P"
   PL="$P/docs/graph/plans/grill.md"
   edit "$PL" "- Design readiness: from 1" ""
+  if C "$P" --unit u --next >"$T/pair.out" 2>"$T/pair.err"; then exit 1; fi
+  grep -q 'Design readiness' "$T/pair.err" || exit 1
+  edit "$PL" "- Build sheets: from 1" ""
   out="$(C "$P" --unit u --next)" || exit 1
   grep -q -- '--role implementer --kind merged --label low --increments 1,3 ' <<<"$out" \
     && grep -q -- '--role implementer --kind merged --label low --increments 2,4 ' <<<"$out" \
@@ -1097,7 +1102,9 @@ grep -q '^in flight: increment 3d4 .*reconcile' <<<"$out" \
 edit "$log" '"unit": "u"' '"unit": "other"'
 edit "$log" '"first_case": 1' '"first_case": true'
 out="$(C "$P" --unit u)" || x=1
-! grep -q '^in flight:' <<<"$out" || x=1  # foreign, even if its GREEN is absent here
+# A foreign assignment cannot authorize a precheck, but it still reserves the same files.
+grep -q '^in flight: increment 3d4 .*reconcile' <<<"$out" \
+  && grep -q '^waits: increment 7 .*live lane of increment 3d4$' <<<"$out" || x=1
 [[ $x == 0 ]] && ok "X508 and X511 first-case reservations and legacy task parsing" \
   || bad "X508 and X511 first-case controls" "$out"
 
@@ -1217,6 +1224,11 @@ grep -q '^run:' <<<"$(E check --command "$cmd" --tree --env "$gate_env")" \
   && grep -q '^reused:' <<<"$(C "$P" gate 8 --unit u)" \
   && ok "X987 evidence check cannot launder a row-scoped pass" \
   || bad "X987 unscoped lookup" "$only"
+# Old proof could mistake a TAP line or a count without a verdict for execution.
+printf '%s\n' "$only" | sed 's/behavioral-test:v4/behavioral-test:v3/g' > "$ledger"
+[[ "$only" == *behavioral-test:v4* && "$(C "$P" gate 8 --unit u)" == pass:* ]] \
+  && ok "X987 legacy behavioral proof requires a fresh run" \
+  || bad "X987 legacy proof reused" "$only"
 mv "$T/gate-scope" "$ledger"
 
 # Reusing a row number in a changed plan must not revive its gate.
@@ -1401,5 +1413,7 @@ rc=0; o="$(C "$P" gate 1 --unit u 2>&1)" || rc=$?
 [[ ! -e "$P/ran.marker" && ! -s "$P/docs/graph/plans/u/evidence.jsonl" ]] || x=1
 [[ $x == 0 ]] && ok "CYCLE_DRIVER_RUNS_A_GATE_QUIETLY (a backticked name)" || bad "CYCLE_DRIVER_RUNS_A_GATE_QUIETLY (a backticked name)" "rc $rc: $o"
 
+"$PY" -IB "$ROOT/tests/owner-scope.py" || bad "X989 checkout scope" "see above"
+"$PY" -IB "$ROOT/tests/cycle-integrity.py" || bad "X989 spec completion" "see above"
 if [[ $fail -ne 0 ]]; then echo "cycle driver: FAIL"; exit 1; fi
 echo "cycle driver: PASS"

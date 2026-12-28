@@ -455,6 +455,10 @@ Every contract also requires exit code 0. Tests run with umask 022.
 - **Then:** `PreCompact` asks for a handoff and `SessionStart` compact reports
   current role sources, whole rules within budget and references to reopen,
   without adopting another session's reads or treating suggestions as reads
+- **And:** literal local Bash readers can supply the same references as Read.
+  Recovery flags changed or unverified revisions and keeps source lists
+  from the recent plan and brief separate from observed reads.
+- **And:** a `cd` the event's `cwd` already reflects is not applied twice.
 - **And:** another compact rechecks disk. Clear forgets this ID. Missing or
   unsafe files and incomplete history call for recovery. A broken composition
   supplies diagnostics without a partial role.
@@ -732,8 +736,10 @@ host facts); a probe is evidence, not a gate row.
 - **And:** the argv the plugin sends gives the same output as the stdin
   envelope (HOOK_ARGV_ENVELOPE_EQUALS_STDIN_ENVELOPE, case OC1)
 
-On a compaction-ended event, the next context request or prompt runs
-the status reset once and the next eligible prompt receives a full route.
+After compaction the next orchestrator context request or eligible prompt
+runs the status reset once. The next eligible prompt receives a full route.
+Auxiliary requests cannot consume that recovery. After a partial delivery
+retry only the missing messages.
 A confirmed parent can ask for explicit recovery by putting
 `CYPRESS restore after compaction` on its first line. A handoff request
 alone never resets the session. See F8 in `tests/test-opencode-plugin.sh`
@@ -896,8 +902,9 @@ has had no live Prime run.
   an unknown depth gets the not-delivered line and the status lines and no
   parent instructions; no text composed for another event is reused for it
 - **And:** pending text is delivered only when the same id and the same depth
-  are read again after the awaits; otherwise it is dropped, or, when the depth
-  differs at the prompt, composed again for the current event
+  are read again after the awaits. A switch while awaiting delivery leaves
+  the message pending for its session. A newer reset supersedes it.
+  When the depth differs at the prompt, compose again for the current event
 - **And:** resets of one session run in the order they were seen, so an older
   reset finishing late cannot overwrite a newer one; a core run that fails or
   is interrupted injects nothing, replays nothing and costs no other session
@@ -976,6 +983,8 @@ a path its id does not spell, one node with frontmatter-only `artifacts` and
   `--plan-json` carries `plant: null`: any of the four keys missing or empty,
   or a value that is a placeholder (it starts with `<`), with or without a
   trailing inline comment (`<ephemeral-test | staging>  # x`)
+- **And:** a comment on the plant map header and blank lines between
+  fields leave the declared facts available to lint and both plan views.
 - **And:** a reminder-mode injection carries no line beginning `plant:`; the
   facts ride the full injection only
 
@@ -1740,9 +1749,11 @@ record line:   Code anchor recorded <UTC>: <repo> <branch>@<sha7> (<k> uncommitt
 
 `compact-hook.py` uses the route owner's protected session directory and ID
 validation. Its separate `compact.<session_id>.reads` object carries `session`,
-`files` (at most 32 unique relative Markdown paths, newest first) and `overflow`.
-Only observed project instruction loads and successful Read or Skill events
-supply paths. No prompt, response body or transcript is persisted. Concurrent
+`files` (at most 32 unique relative Markdown paths, newest first), `overflow`
+and optional `revisions` (SHA-256 by recorded path). Project instruction
+loads and successful Read, Skill or supported Bash events supply paths.
+Bash contributes only validated local file operands. No command, prompt,
+response body or transcript is persisted. Concurrent
 updates serialize and replace atomically. The record follows the ledger idle
 expiry and survives a route ledger reset. Clear removes the matching record.
 The [adapter](../../integrations/claude-code/README.md#recovery-after-compaction)
@@ -2197,7 +2208,7 @@ Techniques the cases rely on:
 | LEDGER_UNKNOWN_VERSION_FULL | X121, a row of X120 | tests/test-prompt-hooks.sh | integration | green |
 | LEDGER_EXPIRED_FULL | X122, a row of X120 | tests/test-prompt-hooks.sh | integration | green |
 | DURABLE_WORK_PATHS | Commands, file arguments, redirects, patch moves, links, hook loss and recovery copies | tests/helpers/durable.py | integration via tests/test-bound-hook.sh | green |
-| CLAUDE_COMPACT_RECOVERS_CURRENT_RULES | Installed commands on concurrent reads, scoped loads, role edits, repeated compact, expiry, unsafe paths and clear | tests/helpers/compact.py | integration via tests/test-prompt-hooks.sh | green |
+| CLAUDE_COMPACT_RECOVERS_CURRENT_RULES | Installed commands on concurrent reads, Bash operands, plan and brief sources, changed revisions, scoped loads, role edits, repeated compact, expiry, unsafe paths and clear | tests/helpers/compact.py | integration via tests/test-prompt-hooks.sh | green |
 | STATUS_HOOK_RESETS_LEDGER | X123; `startup` and an absent source | tests/test-prompt-hooks.sh | integration | green |
 | STATUS_HOOK_NO_LEDGER_WRITES_NOTHING | X124; three ids | tests/test-prompt-hooks.sh | integration | green |
 | STATUS_HOOK_RESETS_WITHOUT_REGISTER | X125 | tests/test-prompt-hooks.sh | integration | green |
@@ -2879,3 +2890,9 @@ acae09968cf2bef3e58e06b302c8f7a7d3f3a1d6466978a8ac91edd3358eff00  templates/prom
 - 2026-12-17. Add the durable work guard and keep its failure policy
   separate from bounded execution. Scripted checks cover command and
   permission envelopes. Live enforcement and new sign-offs remain open.
+- 2026-12-26. Extend Claude compact recovery to literal Bash readers and
+  revision checks for observed sources. The installed-hook fixtures use
+  synthetic events. Live activation and model retention remain unverified.
+- 2026-12-26. Keep interrupted Prime parent delivery pending and isolate OpenCode recovery by request and message.
+- 2026-12-26. Read the same plant map in lint and routing, including comments and blank lines.
+- 2026-12-28. The host's `cwd` follows a `cd`, so compact recovery resolves the readers after it from there.

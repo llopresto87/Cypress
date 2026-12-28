@@ -40,7 +40,8 @@ import sys
 from pathlib import Path
 
 HEADER = ["#", "Increment", "Status", "Detail"]
-ROW_RE = re.compile(r"^\|\s*(\d+)\s*\|")
+# Keep the plan reader's increment grammar, including IDs like 35d4.
+ROW_RE = re.compile(r"^\|\s*([0-9]+(?:[a-z][a-z0-9]*)?)\s*\|")
 LEAF_RE = re.compile(r"([\w./-]*[\w.-]+\.md)")
 
 
@@ -64,11 +65,13 @@ def index_tables(lines: list[bytes]) -> list[tuple[int, int, list[str]]]:
         for i in range(start + 1, len(text)):
             if not text[i].lstrip().startswith("|"):
                 break
-            if ROW_RE.match(text[i].lstrip()):
+            row = ROW_RE.match(text[i].lstrip())
+            if row:
                 cs = cells(text[i])
-                m = LEAF_RE.search(cs[-1].replace("`", " ")) if cs else None
-                if m:
-                    leaves.append(Path(m.group(1)).name)
+                m = LEAF_RE.search(cs[-1].replace("`", " ")) if len(cs) >= len(HEADER) else None
+                if not m:
+                    raise ValueError(f"line {i + 1}: increment {row.group(1)} has no leaf in its Detail cell")
+                leaves.append(Path(m.group(1)).name)
                 end = i + 1
         tables.append((start, end, leaves))
         start = end
@@ -94,7 +97,11 @@ def main() -> int:
         print(f"verify-ledger: no leaves directory at {args.leaves}", file=sys.stderr)
         return 2
 
-    tables = index_tables(lines)
+    try:
+        tables = index_tables(lines)
+    except ValueError as exc:
+        print(f"verify-ledger: FAIL: {args.ledger.name}: {exc}")
+        return 1
     if not tables:
         print(f"verify-ledger: FAIL: {args.ledger.name} has no index table "
               f"(a `| {' | '.join(HEADER)} |` header row)")

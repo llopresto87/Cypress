@@ -303,6 +303,18 @@ case_tokens_line() {
   python3 "$SM" --root "$r" --all --json >"$TMP/out" 2>&1 || fail "--all exited non-zero"
   grep -qF '"Tokens": "input 1200, cache write 300 (5m 300, 1h 0), cache read 9000, output 400 — 3 of 4 spawns recorded"' "$TMP/out" \
     || fail "--all --json does not report the Tokens line verbatim"
+  local split
+  for split in '5m 250, 1h 100' '5m not recorded, 1h 301'; do
+    sed "s/5m 300, 1h 0/$split/" "$f" >"$TMP/split.md"
+    run 1 --root "$r" --since "$SINCE" --changelog "$TMP/split.md"
+    grep -q 'METRICS_TOKENS_UNREADABLE' "$TMP/out" || fail "accepted impossible cache writes"
+  done
+  sed 's/5m 300, 1h 0/5m 150, 1h not recorded/' "$f" >"$TMP/split.md"
+  run 0 --root "$r" --since "$SINCE" --changelog "$TMP/split.md"
+  sed 's/3 of 4 spawns/5 of 2 spawns/' "$f" >"$TMP/bad-coverage"
+  cp "$TMP/bad-coverage" "$f"
+  run 1 --root "$r" --since "$SINCE"
+  has_finding "$(lineof "$f" "$(tail -1 "$f")")" METRICS_TOKENS_UNREADABLE Tokens
   { printf '# Delivery — t — 2026-10-05\n\n## Session metrics\n'; metrics; echo '- Tokens: not recorded: the host reported no usage'; } >"$f"
   run 0 --root "$r" --since "$SINCE"
   { printf '# Delivery — t — 2026-10-05\n\n## Session metrics\n'; metrics; echo '- Tokens: about 10k'; } >"$f"

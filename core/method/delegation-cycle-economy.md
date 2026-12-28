@@ -94,7 +94,10 @@ wrote, and its test ids, in the batch record (`python3 docs/graph/cycle.py recor
 --test ID...`, or `--wrong REASON`). It re-checks those hashes before it commits a GREEN file set and before the
 batch-tip run (`cycle.py --unit U` prints `mismatch:`, exit 1). A GREEN writer's pathspec commit lists only production
 paths. An independent test path in a GREEN handback or a hash mismatch blocks the work.
-Return changes to the tester, re-observe and record any amended RED before resuming GREEN.
+Return changes to the tester. A replacement needs a ruling, a fresh observation,
+rerun and fresh dependent reviews. A changed test ID counts even with identical
+file bytes. The `review-input` fingerprint binds an acceptance to those RED
+observations through integration, after the write lane is free.
 The batch record is `docs/graph/plans/<unit of work>/batch-record.txt`, written only by `cycle.py`, one fact per line: `red N <sha256> <path>`, `test N <id>`, `wrong N <reason>`, `ruled <ruling> N <old sha256> <path>`, the tip's `expected-red <id>`, `not-run <id>`, `fail N <id>` (`record-tip`), and, in a plan with a readiness floor (`specify.implementation-readiness`), `design N <sha256> <evidence>`, `challenge N <ref>`, `resolution N <ref>`, `resolved N <spawn>` (`record-design`) and `review N <spawn> <role> <revision> <verdict> [<cause>...]` (`record-review`). An increment has landed once every spec ID and slug pair of its §9 row appears in a matching repository’s `feat`/`fix` GREEN subject of `test-first.cycle`, printed `landed (inferred from commit subjects)`; with none to match, `landed: unknown`.
 
 ## Tip cadence (`delegation.tip-cadence`)

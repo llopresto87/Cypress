@@ -99,7 +99,14 @@ carries a label and the slug (§11).
   `comment_language`
 - **And:** `comment_language`, given no flag, reads the template's
   placeholder `<bcp47>`
+- **And:** matching keys in other maps stay untouched. Keep owner comments.
+  Save the existing index before changing it. Ambiguous maps stop the edit.
+- **And:** an ambiguous map stops the edit and not the install: the index keeps
+  its bytes and the output says `plant facts not written`. Lines the installer
+  does not recognise, such as other keys, lists and folded or nested values,
+  stay byte for byte, and a fact with a nested value counts as declared.
 - **Check:** covered — tests/test-full-install.sh::case_plant_facts_partial
+- **Check:** covered — tests/test-full-install.sh::case_plant_facts_unrecognised_lines
 
 ### Contract: BOTH_HAND_WRITTEN_KERNELS_RECOVERABLE
 - **Given:** a target holding a `CLAUDE.md` and an `AGENTS.md` with two
@@ -303,6 +310,15 @@ carries a label and the slug (§11).
   byte as it was
 - **Check:** covered — tests/test-graft-tools.sh::case_engine_merge_config_keeps_its_comment
 
+## 7. Failure modes
+
+### Failure: BLOCKED_BELOW_PREFLIGHT
+- **Trigger:** a regular file occupies a directory below the level the
+  installer checked before writing.
+- **Response:** stop at that path and name it. Inspect the work already
+  placed before clearing the obstruction and rerunning the installer.
+  See UNENUMERATED_BLOCKED_PATH_REFUSES_BY_NAME.
+
 ## 9. Acceptance criteria
 
 - [x] AC-1: the plant facts are written from the flags, a bad environment
@@ -355,3 +371,5 @@ None: every contract is `covered` by an existing test, named on its Check line.
   decision of 2026-11-30 to pay the spec debt found by the evidence-first
   conversion of the seed's suite; the contracts were written into SPEC-0001 the
   same day and moved here, text unchanged. No behavior changed.
+- 2026-12-26. Document the tested boundary of preflight and the risk of a partial install.
+- 2026-12-28. An unrecognised or ambiguous `plant:` map no longer stops the install (case_plant_facts_unrecognised_lines).

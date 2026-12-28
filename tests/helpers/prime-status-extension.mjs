@@ -177,6 +177,23 @@ test("a newer reset is not overwritten by an older reset finishing late", async 
   assert.equal(await h.emit("before_agent_start", prompt, A), undefined);
 });
 
+test("a missing depth at compact and first prompt still leaves the verified parent its role", async () => {
+  const dir = copyPlant(plant);
+  const h = host(dir); (await load(dir))(h.pi);
+  const id = uuid(18);
+  const unknown = session(dir, id, null), parent = session(dir, id, 0);
+  seedLedger(dir, id);
+  await h.emit("session_compact", {}, unknown);
+  assert.ok(text(await h.emit("before_agent_start", prompt, unknown))?.startsWith(NOT_DELIVERED));
+  assert.equal(await h.emit("before_agent_start", prompt, unknown), undefined);
+  assert.equal(await h.emit("before_agent_start", prompt, session(dir, id, 1)), undefined);
+  assert.equal(h.calls.length, 1);
+  const verified = text(await h.emit("before_agent_start", prompt, parent));
+  assert.ok(verified?.startsWith(HEADER) && verified.includes(ORCH), "verified parent missed its role");
+  assert.equal(await h.emit("before_agent_start", prompt, parent), undefined);
+  assert.equal(h.calls.length, 2);
+});
+
 // P1.3 — an unreadable id at a depth-zero startup, then another callback
 test("an unreadable id at startup gives a later child nothing and takes nobody else's text", async () => {
   const dir = copyPlant(plant);
@@ -249,6 +266,42 @@ test("an empty or absent id never reuses a pending role message and an id that c
   assert.ok(true);
   const again = host(dir); (await load(dir))(again.pi);   // no stale replay from a dropped message
   assert.ok(text(await again.emit("before_agent_start", prompt, B))?.startsWith(HEADER), "a fresh module, a fresh startup");
+});
+
+test("a switch during delivery leaves the role for its verified parent, once", async () => {
+  const dir = copyPlant(plant);
+  const h = host(dir); (await load(dir))(h.pi);
+  const id = uuid(19), A = session(dir, id, 0), B = session(dir, uuid(20), 0);
+  seedLedger(dir, id);
+  await h.emit("session_start", startup, B);
+  for (const change of ["id", "depth"]) {
+    await h.emit("session_compact", {}, A);
+    let reads = 0;
+    const switching = change === "id"
+      ? session(dir, () => reads++ ? uuid(20) : id, 0)
+      : session(dir, id, () => reads++ ? 1 : 0);
+    assert.equal(await h.emit("before_agent_start", prompt, switching), undefined);
+    const turns = await Promise.all([h.emit("before_agent_start", prompt, A), h.emit("before_agent_start", prompt, A)]);
+    const delivered = turns.filter(Boolean);
+    assert.equal(delivered.length, 1, change);
+    assert.ok(text(delivered[0]).startsWith(HEADER) && text(delivered[0]).includes(ORCH));
+    assert.equal(resetSource(dir, id), "session_compact");
+  }
+  assert.ok(text(await h.emit("before_agent_start", prompt, B))?.startsWith(HEADER));
+  assert.equal(h.calls.length, 3, "returning did not rerun status or reset routing");
+});
+
+test("a newer reset supersedes a delivery already awaiting its result", async () => {
+  const dir = copyPlant(plant);
+  const h = host(dir); (await load(dir))(h.pi);
+  const A = session(dir, uuid(21), 0);
+  await h.emit("session_compact", {}, A);
+  const older = h.emit("before_agent_start", prompt, A);
+  const newer = h.emit("session_tree", {}, A);
+  assert.equal(await older, undefined, "do not deliver the earlier reset's role");
+  await newer;
+  assert.ok(text(await h.emit("before_agent_start", prompt, A))?.startsWith(HEADER));
+  assert.equal(await h.emit("before_agent_start", prompt, A), undefined);
 });
 
 test("the same id in two installations is two sessions", async () => {

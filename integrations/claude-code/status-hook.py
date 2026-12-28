@@ -88,20 +88,18 @@ def _is_plant_root(p) -> bool:
 
 
 def find_tool(candidates):
-    starts = [Path.cwd(), Path(__file__).resolve().parent]
-    seen = set()
-    for start in starts:
-        p = start
-        for _ in range(7):
-            if p in seen:
-                break
-            seen.add(p)
-            for rel in candidates:
-                if (p / rel).exists():
-                    return p / rel, p
+    # Resolve the installation directory. A linked file points into the seed.
+    # After the normal seven candidates, only probe known installation
+    # ancestors. A closer checkout ends both searches, even from a deep cwd.
+    here = Path(__file__).absolute().parent.resolve()
+    for start in (Path.cwd(), here):
+        for depth, p in enumerate((start, *start.parents)):
+            if depth < 7 or p in here.parents:
+                for rel in candidates:
+                    if (p / rel).is_file():
+                        return p / rel, p
             if _is_plant_root(p):
-                break
-            p = p.parent
+                return None, Path.cwd()
     return None, Path.cwd()
 
 
@@ -127,7 +125,7 @@ def load_route_hook():
     """The sibling route-hook.py as a module, loaded once. It owns the ledger
     and the stdin nesting limit; any failure to load it raises."""
     if not _ROUTE_HOOK:
-        sibling = Path(__file__).resolve().with_name("route-hook.py")
+        sibling = Path(__file__).absolute().with_name("route-hook.py")
         spec = importlib.util.spec_from_file_location("cypress_route_hook", sibling)
         if spec is None or spec.loader is None:
             raise ImportError(f"cannot load {sibling.name}")

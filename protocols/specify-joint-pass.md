@@ -120,9 +120,17 @@ it, and only the approvals it changes are taken again. Work that depends on an
 open consequential question waits; the rest goes on. Contained, deterministic
 work needs only its cause, its boundary and its evidence.
 
-A new plan carries `Design readiness: from 1` in its §0. An existing plan
-adds `Design readiness: from N` at its next planning pass, where N is the first
-new or reopened increment. From N, every RED and GREEN row of §9 carries
+Before whole-spec dispatch, after closing design, freeze the §9 scope in a fresh unit with
+`python3 docs/graph/cycle.py start-spec SPEC-NNNN --unit U --approval REF --gate COMMAND`.
+Cite the existing authorization. Check sign-offs and command. Each §4 contract needs a
+governed GREEN. Use `--exclude N=REASON` only for superseded historical rows with no
+active dependent or lost coverage. Preserve the original scope on replanning.
+
+A new plan carries `Design readiness: from 1` and `Build sheets: from 1` in §0.
+At the next planning pass add missing floors from the first new or reopened row N.
+Check graft's proposed boundary against earlier reopened or lettered rows. Keep
+prior obligations. Each active row has one phase (`RED`, `GREEN` or `prose`).
+Split mixed work by dependency. From N, each RED and GREEN in §9 carries
 `Design: routine — <basis>` or `Design: consequential — <basis>`, the basis
 naming the decisions, paths and evidence it rests on. An increment labelled
 medium-hard or hard, one on a trust path and concurrent work are

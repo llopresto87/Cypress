@@ -308,14 +308,14 @@ class Run:
 MISSING = object()
 
 
-def run_hook(plant, stdin, hook=None, wrapper=None, timeout=20, args=()):
+def run_hook(plant, stdin, hook=None, wrapper=None, timeout=20, args=(), cwd=None):
     hook = hook or plant.hook()
     cmd = [sys.executable, str(hook), *args]
     if wrapper:
         cmd = [sys.executable, str(WRAPPER), wrapper, str(hook)]
     try:
         r = subprocess.run(cmd, input=stdin, capture_output=True, text=True,
-                           timeout=timeout, cwd=str(plant.dir))
+                           timeout=timeout, cwd=str(cwd or plant.dir))
     except subprocess.TimeoutExpired as e:
         def s(x):
             return x.decode(errors="replace") if isinstance(x, bytes) else (x or "")
@@ -550,7 +550,7 @@ def x106(base):
     p = Plant(base, doc=OVERLAP_DOC)
     sentinel = "zq-sentinel-0106"
     r = route(p, sentinel + " first widget prompt")
-    expect_full(r, "first prompt", OVERLAP_BODY)      # X105 ROUTE_HOOK_POINTS_AT_KERNEL: pointer first
+    expect_full(r, "X105 ROUTE_HOOK_POINTS_AT_KERNEL: first prompt", OVERLAP_BODY)
     check(r.err == "", f"expected no stderr — {r.ctx()}")
     check(p.ledger().is_file(), "no ledger was written")
     d = read_ledger(p)
@@ -574,40 +574,45 @@ def x107(base):
                       SEEN_PREFIX + ", ".join(LOAD_IDS) + SEEN_TAIL])
     check(r.inj is not None and r.inj.rstrip("\n") == want,
           f"expected exactly the three reminder lines {want!r} — {r.ctx()}")
-    d = read_ledger(p)                          # X116 LEDGER_NEVER_EMITS_UNROUTED_ID
-    d["surfaced"] = sorted(d["surfaced"] + ["zz.unrouted-sentinel"])
-    p.ledger().write_text(json.dumps(d))
+    unrouted, source = "zz.unrouted-sentinel", "zz-sentinel"
+    write_ledger(p, surfaced=LOAD_IDS + [unrouted], peers_seen=NL_IDS + [unrouted],
+                 last_reset={"source": source, "at": "2026-01-01T00:00:00Z"})
     r = route(p, "zq-sentinel-0107c third widget prompt")
-    check(r.inj is not None and "zz.unrouted-sentinel" not in r.inj, f"an unrouted ledger id was injected — {r.ctx()}")
+    check(is_reminder(r) and unrouted not in r.inj and source not in r.inj,
+          f"X116 LEDGER_NEVER_EMITS_UNROUTED_ID: expected a reminder free of ledger-only ids and reset source — {r.ctx()}")
     return "second prompt, nothing new: exactly the pointer, the reminder header and the seen line; no unrouted id"
 
 
 @case("X109", "REMINDER_SAYS_SURFACED_NEVER_LOADED")
 def x109(base):
     p = Plant(base, doc=NOTICE_DOC)
-    write_ledger(p, surfaced=["root"], peers_seen=["agent.implementer"])
-    r = route(p, "zq-sentinel-0109 widget ledger work")
-    check(is_reminder(r), f"expected reminder mode — {r.ctx()}")
-    lines = r.inj.split("\n")
-    check(lines[1:1 + len(NOTICES)] == NOTICES,             # X108 REMINDER_KEEPS_NOTICE_LINES
-          f"the notice lines are not `! <text>`, verbatim, straight after the pointer line — {r.ctx()}")
-    seen = [l for l in lines if l.startswith(SEEN_PREFIX)]
-    check(len(seen) == 1 and seen[0].endswith(SEEN_TAIL), f"no single `seen:` line ending {SEEN_TAIL!r} — {r.ctx()}")
-    for l in lines:
-        if re.search(r"(?<![\w.-])root(?![\w.-])", l):
-            check(l.startswith(SEEN_PREFIX), f"a known id is named outside the seen line: {l!r}")
-        check(not re.search("loaded", l, re.I), f"a line says `loaded`: {l!r}")
+    # X108 has every LOAD id surfaced. Also keep the mixed reminder with a new entry and peer.
+    for surfaced, peers in ((LOAD_IDS, NL_IDS), (["root"], ["agent.implementer"])):
+        write_ledger(p, surfaced=surfaced, peers_seen=peers)
+        r = route(p, "zq-sentinel-0109 widget ledger work")
+        check(is_reminder(r), f"expected reminder mode — {r.ctx()}")
+        lines = r.inj.split("\n")
+        check(lines[1:1 + len(NOTICES)] == NOTICES,
+              f"X108 REMINDER_KEEPS_NOTICE_LINES: expected {NOTICES!r} immediately after the pointer "
+              f"with surfaced={surfaced!r} — {r.ctx()}")
+        seen = [l for l in lines if l.startswith(SEEN_PREFIX)]
+        check(len(seen) == 1 and seen[0].endswith(SEEN_TAIL), f"no single `seen:` line ending {SEEN_TAIL!r} — {r.ctx()}")
+        for l in lines:
+            if re.search(r"(?<![\w.-])root(?![\w.-])", l):
+                check(l.startswith(SEEN_PREFIX), f"a known id is named outside the seen line: {l!r}")
+            check(not re.search("loaded", l, re.I), f"a line says `loaded`: {l!r}")
     return "notices kept as `! <text>` after the pointer; a known id only on the seen line; no line says loaded"
 
 
 @case("X110", "LEDGER_NEW_IDS_LISTED")
 def x110(base):
-    # X151 ROUTE_HOOK_KEEPS_THE_PATH: the full injection names every path
+    path_case = "X151 ROUTE_HOOK_KEEPS_THE_PATH"
     p = Plant(base)
     full = route(p, "zq-sentinel-0110a first widget prompt")
-    expect_full(full, "first prompt")
     paths = [e["path"] for e in BODY_DOC["load"] + BODY_DOC["skip"]]
-    check(all(q in full.inj for q in paths), f"the full injection does not name every path {paths} — {full.ctx()}")
+    check(full.inj is not None and all(q in full.inj for q in paths),
+          f"{path_case}: the full injection does not name every path {paths} — {full.ctx()}")
+    expect_full(full, "first prompt")
     write_ledger(p, surfaced=["root"], peers_seen=["agent.implementer"])
     r = route(p, "zq-sentinel-0110 widget ledger work")
     lines = (r.inj or "").split("\n")
@@ -615,16 +620,17 @@ def x110(base):
     check(head in lines, f"no `{head}` line — {r.ctx()}")
     i = lines.index(head)
     entry = dict(LOAD)["skill.knowledge-graph"]
-    check(entry in lines[i + 1:], f"the new id's pathed entry line {entry!r} is not after the header — {r.ctx()}")
+    check(entry in lines[i + 1:], f"{path_case}: expected the new entry {entry!r} after the header — {r.ctx()}")
     seen = [l for l in lines if l.startswith(SEEN_PREFIX)]
-    check(seen and "skill.knowledge-graph" not in seen[0], f"the new id is on the seen line — {r.ctx()}")
-    item = dict(NL)["domain.sprocketry"]          # X151: the new skip item carries its path
+    check(seen == [SEEN_PREFIX + "root" + SEEN_TAIL],
+          f"LEDGER_EVERY_LOAD_ID_NAMED: expected only root on the seen line alongside the new entry — {r.ctx()}")
+    item = dict(NL)["domain.sprocketry"]
     check(any(l.startswith(" ") and item in l.split(" ") for l in lines),
-          f"the unseen peer is not `{item}` in a skip group — {r.ctx()}")
-    d = read_ledger(p)                          # X151: ids in the ledger
-    check(d.get("surfaced") == sorted(LOAD_IDS), f"surfaced {d.get('surfaced')!r} must hold the node ids only")
+          f"{path_case}: the unseen peer is not `{item}` in a skip group — {r.ctx()}")
+    d = read_ledger(p)
+    check(d.get("surfaced") == sorted(LOAD_IDS), f"{path_case}: surfaced must hold only node ids, got {d.get('surfaced')!r}")
     check(d.get("peers_seen") == ["agent.implementer", "domain.sprocketry"],
-          f"peers_seen {d.get('peers_seen')!r} must hold the node ids only")
+          f"{path_case}: peers_seen must hold only node ids, got {d.get('peers_seen')!r}")
     return "full names every path; an id outside surfaced gets its pathed entry line after the header; ids only in the ledger"
 
 
@@ -768,7 +774,18 @@ def x123(base):
         status(p, source=src)
         expect_reset(p, want, what)
         expect_full(route(p, "zq-sentinel-0123 widget ledger work"), f"{what}, next prompt")
-    return "`startup` and an absent source reset the ledger; the next prompt is full"
+    # Beyond the cwd walk, linked hooks still have the installed directory.
+    linked = Plant(base, name="linked", hooks=(), register=True)
+    for name in ("route-hook.py", "status-hook.py"):
+        linked.hook(name).symlink_to(HOOKS / name)
+    deep = linked.dir / "src/a/b/c/d/e/f/g"
+    deep.mkdir(parents=True)
+    write_ledger(linked, prompt_count=3)
+    r = status(linked, source="compact", cwd=deep)
+    check(r.inj and SUMMARY in r.inj, f"linked status lost the plant — {r.ctx()}")
+    expect_reset(linked, "compact", "linked status from a deep cwd")
+    expect_full(route(linked, "widget ledger work", cwd=deep), "linked route after compact")
+    return "startup, absent source and linked compact from a deep cwd reset before a full route"
 
 
 @case("X124", "STATUS_HOOK_NO_LEDGER_WRITES_NOTHING")
@@ -2171,7 +2188,8 @@ PY
 [[ "$SPEC3_RC" == 0 && "$PRIME_RC" == 0 ]] \
   || fail "SPEC-0003 per-prompt injection: the case(s) named above failed"
 
-if [[ -z "${SPEC0003_ONLY:-}" || -n "${GATE_PARENT:-}" ]]; then
+if [[ -z "${SPEC0003_ONLY:-}" || -n "${GATE_PARENT:-}" ||
+      ",${SPEC0003_ONLY:-}," == *,CLAUDE_COMPACT_RECOVERS_CURRENT_RULES,* ]]; then
     python3 "$ROOT/tests/helpers/compact.py"
 fi
 echo "test-prompt-hooks: PASS"

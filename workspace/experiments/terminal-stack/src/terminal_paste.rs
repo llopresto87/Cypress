@@ -65,6 +65,7 @@ pub(crate) fn share_primary(text: &str) {
     #[cfg(target_os = "linux")]
     if !wayland::active() && !text.contains('\0') {
         fltk::app::copy2(text);
+        SHARED_PRIMARY.set(Some(text.to_owned()));
     }
     #[cfg(not(target_os = "linux"))]
     let _ = text;
@@ -259,17 +260,47 @@ pub fn clipboard_text() -> Result<Option<String>, PasteError> {
 /// Read the selection a middle click pastes (SPEC-0002 §6.5
 /// `middle_click_read`). `workspace` is the Workspace selection's text. On X11
 /// PRIMARY is read by the same reader, deadline and outcomes as
-/// `clipboard_text`, unless the Workspace owns PRIMARY: then, and on Wayland,
-/// macOS and Windows, the Workspace selection is the answer, at once. FLTK's
-/// paste is never asked for the primary selection: on Wayland it drops the
-/// request (`fl_wayland_clipboard_dnd.cxx:618`), and its own buffer would
-/// still hold a selection whose pane has closed.
+/// `clipboard_text`, unless the Workspace owns PRIMARY: then a newer selection
+/// in one of its documents or fields is the answer, else the Workspace
+/// selection (`owned_primary_text`). On Wayland, macOS and Windows the
+/// Workspace selection is the answer, at once. FLTK's paste is never asked for
+/// the primary selection: on Wayland it drops the request
+/// (`fl_wayland_clipboard_dnd.cxx:618`), and its own buffer would still hold a
+/// selection whose pane has closed.
 pub fn primary_text(workspace: Option<&str>) -> Result<Option<String>, PasteError> {
     #[cfg(target_os = "linux")]
     if let Some(result) = x11::selection_text(x11::Selection::Primary, READ_DEADLINE) {
         return result;
     }
+    #[cfg(target_os = "linux")]
+    if let Some(held) = x11::owned_primary() {
+        return SHARED_PRIMARY
+            .with_borrow(|shared| owned_primary_text(&held, shared.as_deref(), workspace));
+    }
     Ok(workspace.map(str::to_owned))
+}
+
+/// What a middle click pastes while the Workspace's own toolkit owns PRIMARY on
+/// X11: `held` is the toolkit's selection, `shared` the console selection last
+/// shared through it, `workspace` the console selection still remembered.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn owned_primary_text(
+    held: &[u8],
+    shared: Option<&str>,
+    workspace: Option<&str>,
+) -> Result<Option<String>, PasteError> {
+    // Not what was shared: a document or a field has taken PRIMARY since.
+    if shared.map(str::as_bytes) != Some(held) {
+        return clipboard_utf8(held).map(|text| (!text.is_empty()).then(|| text.to_owned()));
+    }
+    Ok(workspace.map(str::to_owned))
+}
+
+#[cfg(target_os = "linux")]
+thread_local! {
+    /// The console selection last handed to the toolkit as PRIMARY.
+    static SHARED_PRIMARY: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Settle a toolkit read once FLTK's paste has returned (SPEC-0002 §6.5
@@ -424,6 +455,10 @@ mod x11 {
         /// FLTK's flags for owning PRIMARY and CLIPBOARD (`Fl_x.cxx`), set by
         /// its copy and cleared on SelectionClear.
         static mut fl_i_own_selection: [c_char; 2];
+        /// FLTK's copies of what it owns as PRIMARY and CLIPBOARD, and their
+        /// lengths (`Fl_x.cxx`).
+        static mut fl_selection_buffer: [*mut c_char; 2];
+        static mut fl_selection_length: [c_int; 2];
         fn XGetSelectionOwner(display: *mut Display, selection: Atom) -> Window;
         fn Fl_using_wayland() -> c_int;
         fn XDisplayString(display: *mut Display) -> *mut c_char;
@@ -517,6 +552,22 @@ mod x11 {
                 Self::Primary => c"PRIMARY",
                 Self::Clipboard => c"CLIPBOARD",
             }
+        }
+    }
+
+    /// What FLTK holds as PRIMARY while it owns it: the newest selection made
+    /// in the app, in a console, a document or a field.
+    pub(super) fn owned_primary() -> Option<Vec<u8>> {
+        // SAFETY: on the FLTK thread; FLTK's globals are read by value and the
+        // buffer, which holds `length` bytes, is copied before FLTK runs again.
+        unsafe {
+            if Fl_using_wayland() != 0 || (&raw const fl_i_own_selection).read()[0] == 0 {
+                return None;
+            }
+            let buffer = (&raw const fl_selection_buffer).read()[0];
+            let length = (&raw const fl_selection_length).read()[0];
+            (!buffer.is_null() && length >= 0)
+                .then(|| std::slice::from_raw_parts(buffer.cast::<u8>(), length as usize).to_vec())
         }
     }
 

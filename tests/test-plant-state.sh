@@ -72,7 +72,7 @@ got="$(field "$S" tools)"
 [[ "$got" == *claude-code* ]] || fail "S2: installing prime-agent FORGOT claude-code (tools=$got)"
 [[ "$got" == *prime-agent* ]] || fail "S2: prime-agent was not recorded (tools=$got)"
 [[ "$(field "$S" legal_corpus)" == "yes" ]] \
-    || fail "S1: a run passing no legal flag RESET the owner's corpus decision"
+    || fail "S1 DECISIONS_SURVIVE_SILENCE: installing prime-agent without a corpus flag reset the recorded yes"
 [[ "$(field "$S" legal_jurisdiction)" == "it" ]] \
     || fail "S1: a run passing no jurisdiction flag RESET the owner's jurisdiction"
 grep -q '"tool": "claude-code"' "$S" || fail "S5: claude-code projection missing"
@@ -99,18 +99,21 @@ L="$WORK/legal"; base "$L" claude-code --legal-corpus no
     || fail "S6: no -> yes must be allowed"
 want="$(seed_pages)"
 [[ "$(pages "$L")" -ge "$want" ]] \
-    || fail "S6: 'yes' must place the WHOLE corpus ($(pages "$L") of $want)"
+    || fail "S6 CORPUS_IS_WHOLE_OR_ABSENT: 'yes' must place the whole corpus ($(pages "$L") of $want)"
 diff -r "$ROOT/legal-corpus" "$L/docs/graph/legal/corpus" >/dev/null \
     || fail "S6: the placed corpus is not byte-identical to the seed's"
 
 # yes -> no while the corpus is on disk is refused; disk and record untouched.
-if "$ROOT/install.sh" claude-code --legal-corpus no --project-dir "$L" >/dev/null 2>&1; then
-    fail "S6: 'no' was accepted while $(pages "$L") corpus pages sit on disk"
+cp "$L/.cypress/seed.json" "$WORK/stamp-before"
+if "$ROOT/install.sh" claude-code --legal-corpus no --project-dir "$L" >"$WORK/refusal" 2>&1; then
+    fail "S6 RECORD_AGREES_WITH_DISK: 'no' was accepted while $(pages "$L") corpus pages sit on disk"
 fi
-[[ "$(field "$L/.cypress/seed.json" legal_corpus)" == "yes" ]] \
-    || fail "S6: a REFUSED transition still changed the record"
-[[ "$(pages "$L")" -eq "$want" ]] \
-    || fail "S6: a refused transition deleted corpus pages"
+grep -qF -- '--legal-corpus yes' "$WORK/refusal" && grep -q 'remove' "$WORK/refusal" \
+    || fail "S6 RECORD_AGREES_WITH_DISK: the refusal omitted how to keep or remove the corpus"
+cmp -s "$WORK/stamp-before" "$L/.cypress/seed.json" \
+    || fail "S6 RECORD_AGREES_WITH_DISK: a refused transition changed the record"
+diff -r "$ROOT/legal-corpus" "$L/docs/graph/legal/corpus" >/dev/null \
+    || fail "S6 RECORD_AGREES_WITH_DISK: a refused transition changed corpus contents"
 
 # The deliberate route out stays open.
 rm -rf "$L/docs/graph/legal/corpus"
@@ -148,12 +151,12 @@ local HREC="docs/graph/plans/harvest-candidates.md"
 P="$WORK/plan-records"; base "$P" claude-code
 [[ -f "$P/$FORM" ]] || fail "S9: a fresh install holds no $FORM"
 cmp -s "$SEED_FORM" "$P/$FORM" \
-    || fail "S9: the placed $FORM is not byte-identical to the seed's form"
+    || fail "S9 SESSION_RECORD_FORM_IS_PLACED: the placed $FORM is not byte-identical to the seed's form"
 [[ -f "$SEED_HFORM" ]] \
     || fail "S14: the seed ships no templates/docs/plans/_harvest-candidates.template.md"
 [[ -f "$P/$HFORM" ]] || fail "S14: a fresh install holds no $HFORM"
 cmp -s "$SEED_HFORM" "$P/$HFORM" \
-    || fail "S14: the placed $HFORM is not byte-identical to the seed's form"
+    || fail "S14 HARVEST_CANDIDATE_FORM_IS_PLACED: the placed $HFORM is not byte-identical to the seed's form"
 [[ ! -e "$P/$HREC" ]] \
     || fail "S14: a fresh install created the plant's record $HREC; canonize makes it from the form"
 
@@ -333,7 +336,7 @@ cp "$OLD" "$P/$G/grill-lint.py"
 "$ROOT/install.sh" claude-code --project-dir "$P" >/dev/null 2>&1 \
     || fail "S10: the re-install over the plant failed"
 cmp -s "$OLD" "$P/$G/grill-lint.py" \
-    || fail "S10: the re-install changed the plant's grill-lint.py; the engines are plant-owned (ADR-0014)"
+    || fail "S10 EXISTING_PLANT_RECEIVES_CURRENT_ENGINES: re-install overwrote the plant's older grill-lint.py (ADR-0014)"
 [[ "$(find "$P/$G" -maxdepth 1 -name 'grill-lint.py.bak-*' | wc -l | tr -d ' ')" -eq 0 ]] \
     || fail "S10: the re-install wrote a grill-lint.py backup, so it replaced the engine"
 echo "  S10: a re-install keeps the older engine — OK"

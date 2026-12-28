@@ -251,8 +251,12 @@ role, routing line, effort, and any emulation. Then run these checks:
   returned a HIGH band for specialist X but the work was produced by a
   generic role (`general-purpose` / `claude`) or a different specialist and
   the logged route carries no rationale, flag it.
-- **A trust-path review with no later `security` spawn → BLOCK.** `--log`
-  names it and exits 1 (`test-first.security-path`).
+- **A trust-path review without a matching security request → BLOCK.**
+  `--log` checks for a later assignment covering that unit, each increment
+  and revision of the latest review of it (`test-first.security-path`). It
+  reports colliding identifiers individually. Check each occurrence against
+  its handback, then record that with `brief.py --reconcile ID --evidence
+  REF`. Neither an assignment nor an ID collision supplies a verdict.
 - **A governed increment with no current accepted outcome → BLOCK.** In a plan
   with a readiness floor, a reviewer or security spawn accepts nothing by
   existing: `cycle.py --unit U --accepted` exits 1 while a landed GREEN has no
@@ -260,6 +264,21 @@ role, routing line, effort, and any emulation. Then run these checks:
   pass is blocked, or its files changed after the reviewed revision. A trust-path
   row also needs a recorded `security` outcome. Work that predates the floor is
   not counted, and no outcome is manufactured for it.
+- **A whole governed spec needs its original scope.** Even a zero exit above
+  can describe zero qualifying rows. Check the owner-approved
+  `plans/U/spec-scope.json` and run `python3 docs/graph/cycle.py complete-spec
+  SPEC-NNNN --unit U --gate COMMAND`. Supply the actual authorized integration
+  command again on clean product inputs. Each distinct GREEN `Gate:`
+  needs complete current evidence or an authorized fresh run. Supply
+  `--row-gate COMMAND` for each such run, including on nested checkouts.
+  The integration command covers identical checks once. Never take a
+  command from a record. A changed scope requires
+  a new approval and unit. A missing row, ambiguous checkout, stale verdict,
+  changed RED, interrupted or empty gate blocks the claim. Reconcile open
+  decisions and omissions, don't erase them. Report the tip and log, outstanding
+  follow-up and required sign-offs separately. Historical, prose-only and
+  unbound work needs explicit reconciliation against the original obligations.
+  Never turn a partial result into an implemented status.
 - **Role emulation → FLAG unless logged.** A worker that ran as a generic
   type wearing a specialist's role is composed with `--emulated "<reason>"`,
   so its record says so; an unlogged emulation looks like the real role, and

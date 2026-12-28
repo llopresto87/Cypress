@@ -116,6 +116,16 @@ run 1 --strict --file "$FIX/dashy.md" --sample "$FIX/sample.md"
 grep -q "§8 strong" "$TMP/out" || fail "--strict did not override --sample"
 echo "  dash rate: 3/1000 default, sample's rate with --sample, 0 --strict — OK"
 
+# prepare-release.py requires this separator. A second dash in the
+# same heading still belongs to the author, as does one in ordinary text.
+printf '## 1.2.3 — read local plans\n' > "$TMP/CHANGELOG.md"
+run 0 --strict --file "$TMP/CHANGELOG.md"
+cp "$TMP/CHANGELOG.md" "$TMP/guide.md"
+run 1 --strict --file "$TMP/guide.md"
+printf '## 1.2.3 — read local plans — keep their ids\n' > "$TMP/CHANGELOG.md"
+run 1 --strict --file "$TMP/CHANGELOG.md"
+[ "$(grep -c '§8 strong' "$TMP/out")" = 1 ] || fail "only the release delimiter is syntax"
+
 # 7. --against REV: the humanizer's "check the draft" step, made mechanical. A
 #    rewrite may change every sentence; it may not change the facts.
 GR="$TMP/repo"

@@ -270,6 +270,48 @@ fn launcher_rows(
     rows
 }
 
+/// Whether the project of `row` is still in its folder, so Relocate refuses
+/// (SPEC-0002 §4.6). `skipped` holds the saved identity of each folder whose
+/// restore was skipped, by path.
+fn relocate_still_in_place(
+    row: &launcher::Row,
+    registry: &registration::Registry,
+    skipped: &HashMap<PathBuf, registration::SavedIdentity>,
+) -> bool {
+    match row.project {
+        Some(id) => registry.get(id).is_some_and(|project| project.still_in_place()),
+        None => registration::folder_still_there(&row.key, skipped.get(&row.key).copied()),
+    }
+}
+
+#[cfg(test)]
+mod relocate_tests {
+    use super::*;
+
+    #[test]
+    fn a_history_only_row_keeps_its_records_while_its_folder_is_there() {
+        let scratch = SyntheticProjects::create().unwrap();
+        let folder = scratch.working_directory(false).unwrap().canonicalize().unwrap();
+        let mut registry = registration::Registry::default();
+        let (id, _) = registry.register(&folder, |_, _| Ok(())).unwrap();
+        let saved = registry.get(id).unwrap().persistent_identity().unwrap();
+        let history = launcher::build_rows(&[], &[registration::LauncherRecord::new(folder.clone())], &|_| 0)
+            .remove(0);
+        assert_eq!(history.project, None);
+        let none = registration::Registry::default();
+        let mut skipped = HashMap::new();
+        assert!(relocate_still_in_place(&history, &none, &skipped), "never registered, folder there");
+        skipped.insert(folder.clone(), saved);
+        assert!(relocate_still_in_place(&history, &none, &skipped), "the saved folder itself");
+        skipped.insert(folder.clone(), (saved.0, saved.1.wrapping_add(1), saved.2, saved.3));
+        assert!(!relocate_still_in_place(&history, &none, &skipped), "a replaced folder");
+        std::fs::rename(&folder, folder.with_extension("moved")).unwrap();
+        skipped.clear();
+        assert!(!relocate_still_in_place(&history, &none, &skipped), "a missing folder");
+        std::fs::rename(folder.with_extension("moved"), &folder).unwrap();
+    }
+}
+
 /// Opens "Search project" in the sidebar: Ctrl+Shift+K (Command+Shift+K on
 /// macOS), the shortcut the top bar's search field shows. Plain Ctrl+K stays with
 /// the terminal program.
@@ -5156,6 +5198,8 @@ pub(crate) fn run(
     // The saved record of a project the user chose to relocate. When the next
     // registration succeeds its settings move to the new path.
     let mut launcher_relocating: Option<PathBuf> = None;
+    // The saved identity of each folder whose restore was skipped, by path.
+    let mut skipped_identities: HashMap<PathBuf, registration::SavedIdentity> = HashMap::new();
     // A folder picked through "Open project directory…" opens straight away,
     // in the launcher's placement, once its registration succeeds; the
     // registration form never shows for it.
@@ -5462,6 +5506,9 @@ pub(crate) fn run(
     // the saved choice loads. `pane_header::BarHeight::current()` is what every
     // layout reads; the layout pass projects the panes again when it changed.
     let mut pane_bar_half = false;
+    // Settings switches the user set this session: the preferences load, which
+    // may still be running, does not overwrite them.
+    let (mut resume_chosen, mut paste_warning_chosen, mut pane_bar_chosen) = (false, false, false);
     // Begin a console in a registered project: the one launch path, shared by the
     // launcher's Open and the top bar's New console. It checks the same gates,
     // starts the same job, and leaves `launcher_launch` set so the same result
@@ -5543,7 +5590,7 @@ pub(crate) fn run(
     // Program copies (SPEC-0002 §6.6): one 250 ms window for the app, and the
     // deadline its one-shot timeout was last armed for.
     let mut program_copies = crate::program_copy::RateWindow::<ConsoleId>::default();
-    let mut program_copy_armed: Option<Instant> = None;
+    let program_copy_armed = Rc::new(Cell::new(false));
     // A pass woken after a wait for the window's frame takes the output of
     // every pane that has some (see `wait_ui`).
     let mut frame_pass: bool;
@@ -5628,9 +5675,15 @@ pub(crate) fn run(
                             eprintln!("Ignored a saved shortcut: {ignored}");
                         }
                         bookmark_records = saved_bookmarks;
-                        resume_sessions = appearance.resume_sessions != Some(false);
-                        paste_warning = appearance.confirm_multiline_paste;
-                        pane_bar_half = appearance.pane_bar_half;
+                        if !resume_chosen {
+                            resume_sessions = appearance.resume_sessions != Some(false);
+                        }
+                        if !paste_warning_chosen {
+                            paste_warning = appearance.confirm_multiline_paste;
+                        }
+                        if !pane_bar_chosen {
+                            pane_bar_half = appearance.pane_bar_half;
+                        }
                         pane_header::BarHeight::from_half(pane_bar_half).set_current();
                         if appearance_requests[0].is_none() {
                             if let Some(theme) = appearance.theme {
@@ -5781,6 +5834,7 @@ pub(crate) fn run(
                     }
                     RestoreUpdate::Skipped(identity, saved_path) => {
                         if let Some(identity) = identity {
+                            skipped_identities.insert(saved_path.clone(), identity);
                             if let Some((_, checking)) = &mut pending_layout {
                                 checking.remove(&identity);
                             }
@@ -6320,6 +6374,7 @@ pub(crate) fn run(
                             // Saved at once, like an appearance choice; the
                             // panel's other values do not change.
                             resume_sessions = enabled;
+                            resume_chosen = true;
                             if registered_mode {
                                 appearance_request = appearance_request.wrapping_add(1);
                                 if let Err(error) = preferences.submit(
@@ -6353,6 +6408,7 @@ pub(crate) fn run(
                             // and never answers, sends or withdraws a question
                             // already shown (SPEC-0002 §6.5 held_question).
                             paste_warning = enabled;
+                            paste_warning_chosen = true;
                             if registered_mode {
                                 appearance_request = appearance_request.wrapping_add(1);
                                 if let Err(error) = preferences.submit(
@@ -6383,6 +6439,7 @@ pub(crate) fn run(
                             // the panes again and each console gets one resize;
                             // saved like the other choices.
                             pane_bar_half = half;
+                            pane_bar_chosen = true;
                             pane_header::BarHeight::from_half(half).set_current();
                             if registered_mode {
                                 appearance_request = appearance_request.wrapping_add(1);
@@ -6604,9 +6661,7 @@ pub(crate) fn run(
                                         .into_iter()
                                         .find(|row| {
                                             &row.key == key
-                                                && row.project
-                                                    .and_then(|id| registry.get(id))
-                                                    .is_some_and(|project| project.still_in_place())
+                                                && relocate_still_in_place(row, &registry, &skipped_identities)
                                         })
                                 });
                                 if let Some(row) = present {
@@ -11662,13 +11717,14 @@ pub(crate) fn run(
                     pane.frame.redraw();
                 }
             }
-            let deadline = program_copies.deadline();
-            if deadline.is_some() && deadline != program_copy_armed {
+            if let Some(wait) = program_copies.wake_wait(now, &program_copy_armed) {
                 // A12: no input may follow, so the window wakes the loop itself.
-                let wait = deadline.map_or(0.0, |due| due.saturating_duration_since(now).as_secs_f64());
-                app::add_timeout3(wait, |_| app::awake());
+                let armed = program_copy_armed.clone();
+                app::add_timeout3(wait.as_secs_f64(), move |_| {
+                    armed.set(false);
+                    app::awake();
+                });
             }
-            program_copy_armed = deadline;
         }
         if let Some(review) = &mut terminal_review {
             if let Some(pane) = review.console().and_then(|id| panes.get(&id)) {

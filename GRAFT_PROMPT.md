@@ -87,6 +87,13 @@ upgrade. Save the original ledger base, rehearse on a copy, and show the
 diff before seeking ratification. Survey project records with
 `tools/graft-shapes.py` even on a recent plant. Follow `graft.migration` for
 dated status moves, optional conversions and questions for the owner.
+Show proposed §0 boundaries and spec index corrections in the diff.
+Confirm the first new or reopened increment with the planner. Preserve
+canonical spec status. Apply only the ratified record changes with their
+reviewed digest and external backups. If the digest changes, stop and
+review the new proposal. Flag repeated dispatch IDs and legacy task
+references for reconciliation. Never close an assignment from age or
+a change of unit. Use the [v14 upgrade checks](INSTALL.md#upgrading-to-v14).
 Include the [test and decision migration](protocols/graft.md#decision-flow-migration-and-test-ownership)
 even for a v13 plant. Check pending spec and plan rows, dependencies and
 worker assignments together. Preserve completed history and require the

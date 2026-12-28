@@ -574,12 +574,20 @@ mod macos {
                         &mut dirty,
                     );
                     debounce = debounce.filter(|_| dirty.catalog || dirty.metadata);
-                    // The old watch is closed before the new one subscribes; a HEAD
-                    // it saw move but had not compared yet is compared here.
-                    let git_head_version = previous.and_then(|old| old.git_head_version);
                     if let Some((target, plant)) = next {
                         let (watch, mut changes) =
                             Installed::new(&shared.queue, generation, target, plant, !carry);
+                        // The old watch is still subscribed: what changed before
+                        // the new one was is queued on it, and read here.
+                        if let Some(old) = previous.as_ref().filter(|_| carry) {
+                            if hand_over(shared, old, &watch, &mut dirty) {
+                                let now = Instant::now();
+                                debounce.get_or_insert((now, now + QUIET));
+                            }
+                        }
+                        // A HEAD the old watch saw move but had not compared yet
+                        // is compared here.
+                        let git_head_version = previous.and_then(|old| old.git_head_version);
                         changes.catalog |= carry && git_head_version != watch.git_head_version;
                         publish(shared, generation, changes);
                         installed = Some(watch);
@@ -662,14 +670,10 @@ mod macos {
                 }
                 return;
             }
+            // In a batch that also holds a control wake the notes are still
+            // recorded: they are dequeued now, and a retarget to the same
+            // catalog carries them. The command is taken at the loop's top.
             let events = &events[..count as usize];
-            if events.iter().any(|entry| entry.filter == libc::EVFILT_USER) {
-                // In a mixed batch process the new target before old notifications.
-                // A spurious queued control wake does not discard real vnode notes.
-                if shared.command.lock().unwrap().is_some() {
-                    continue;
-                }
-            }
             if let Some(watch) = &installed {
                 let mut changed = false;
                 for &entry in events {
@@ -684,6 +688,42 @@ mod macos {
                 }
             }
         }
+    }
+
+    /// Read what is queued for `old` and `new` without waiting, as a retarget
+    /// that keeps the catalog does while both are subscribed. The catalog and
+    /// metadata changes of `old` are added to `dirty`; everything of `new` is.
+    /// Returns whether anything was noted.
+    fn hand_over(shared: &Shared, old: &Installed, new: &Installed, dirty: &mut Changes) -> bool {
+        let now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        let mut events = [event(0, 0, 0, 0); 2 * MAX_HANDLES + 1];
+        // SAFETY: events has the capacity passed to kevent, and now is live.
+        let count = unsafe {
+            libc::kevent(
+                shared.queue.as_raw_fd(),
+                std::ptr::null(),
+                0,
+                events.as_mut_ptr(),
+                events.len() as i32,
+                &now,
+            )
+        };
+        let mut missed = Changes::default();
+        let mut noted = false;
+        for &entry in &events[..count.max(0) as usize] {
+            if entry.filter == libc::EVFILT_VNODE {
+                noted |= old.observe(entry, &mut missed);
+                noted |= new.observe(entry, dirty);
+            } else if entry.filter == libc::EVFILT_USER && shared.command.lock().unwrap().is_some() {
+                // A newer command's wake was dequeued here: queue it again.
+                if wake(&shared.queue).is_err() {
+                    dirty.unavailable = true;
+                }
+            }
+        }
+        dirty.metadata |= missed.metadata;
+        dirty.catalog |= missed.catalog;
+        noted
     }
 
     #[cfg(test)]
@@ -753,6 +793,38 @@ mod macos {
             fs::write(root.join("new.md"), "# Change")?;
             let change = wait_for(&sync, |changes| changes.catalog);
             assert!(change.refreshes_catalog(Some(Collection::Documents)));
+            Ok(())
+        }
+
+        #[test]
+        fn a_change_made_just_before_a_retarget_to_the_same_catalog_is_not_lost() -> io::Result<()> {
+            let scratch =
+                crate::dynamic_panes::SyntheticProjects::create_in(&std::env::temp_dir())?;
+            let root = scratch.working_directory(false)?;
+            fs::create_dir(root.join(".cypress"))?;
+            fs::create_dir_all(root.join("docs/graph"))?;
+            fs::write(root.join(".cypress/seed.json"), r#"{"seed":"cypress"}"#)?;
+            let plant = Plant::open(&root)?;
+            let mut target = Target {
+                selection: 1,
+                plant_revision: 0,
+                collection: Some(Collection::Index),
+                document: None,
+                image: None,
+            };
+            let mut sync = Sync::new()?;
+            sync.set(Some((target.clone(), plant.clone())));
+            wait_for(&sync, |changes| changes.armed);
+            for round in 0..20 {
+                thread::sleep(Duration::from_millis(5));
+                target.selection += 1;
+                fs::write(root.join(format!("docs/graph/{round}.md")), "new")?;
+                sync.set(Some((target.clone(), plant.clone())));
+                wait_for(&sync, |changes| changes.catalog);
+                // Let the change settle so the next round's is its own.
+                thread::sleep(Duration::from_millis(200));
+                while sync.poll().is_some() {}
+            }
             Ok(())
         }
 

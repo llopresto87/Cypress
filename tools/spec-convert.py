@@ -307,7 +307,8 @@ def slug_hits(root: Path, layout, slugs: list[str]) -> dict[str, list[str]]:
 def read_spec(spec: Path):
     """The parsed spec, or a list of the reasons its shape is not recognised."""
     try:
-        text = spec.read_text(encoding="utf-8")
+        # Universal newlines would rewrite every CRLF in the record.
+        text = spec.read_bytes().decode("utf-8")
     except UnicodeDecodeError:
         raise Usage(f"{spec}: not UTF-8 text; nothing written") from None
     except OSError as e:
@@ -437,7 +438,7 @@ def run_engine(root: Path, name: str):
     if not engine.is_file():
         return None
     try:
-        r = subprocess.run([sys.executable, str(engine)], cwd=root, capture_output=True,
+        r = subprocess.run([sys.executable, str(engine.relative_to(root))], cwd=root, capture_output=True,
                            text=True, timeout=900)
     except (OSError, subprocess.TimeoutExpired) as e:
         return (-1, [f"did not finish: {type(e).__name__}"])
@@ -474,16 +475,21 @@ def engine_report(root: Path | None, before: dict, after: dict) -> tuple[list[st
 def write(spec: Path, s: dict, inserts: list[tuple[int, str]]) -> str:
     lines = list(s["lines"])
     nl = "\r\n" if "\r\n" in s["text"] else "\n"
-    if lines and not lines[-1].endswith(("\n", "\r")):
-        lines[-1] += nl
     groups: dict[int, list[str]] = {}
     for at, new in inserts:               # lines at one index keep their order
         groups.setdefault(at, []).append(new)
     for at in sorted(groups, reverse=True):
+        if at == len(lines) and lines and not lines[-1].endswith(("\n", "\r")):
+            # Separate an appended Check from an unterminated final bullet.
+            lines[-1] += nl
         lines[at:at] = [l + nl for l in groups[at]]
     stamp = time.strftime("%Y%m%d-%H%M%S")
     bak = spec.with_name(f"{spec.name}.bak-{stamp}")
-    shutil.copy2(spec, bak)
+    # Restoring and retrying within a second must not overwrite a prior
+    # revision. Reserve the exact timestamped name the audit recognises.
+    with bak.open("xb") as out, spec.open("rb") as src:
+        shutil.copyfileobj(src, out)
+    shutil.copystat(spec, bak)
     tmp = spec.with_name(f".{spec.name}.spec-convert.tmp")
     tmp.write_text("".join(lines), encoding="utf-8", newline="")
     os.replace(tmp, spec)
@@ -512,7 +518,11 @@ def main(argv: list[str]) -> int:
     plan_text = plan_line(spec, root, said["todo"])
     before = read_engines(root) if opts["write"] else {}
     if opts["write"]:
-        bak = write(spec, s, inserts)
+        try:
+            bak = write(spec, s, inserts)
+        except OSError as exc:
+            print(f"spec-convert: write refused: {exc}", file=sys.stderr)
+            return 2
         after = read_engines(root)
         head = f"spec-convert: {spec.name} (legacy form -> kinds form) — WRITTEN, backup {bak}"
     else:

@@ -144,6 +144,9 @@ failing and exit 0 passing unless a contract says otherwise.
 - **When:** the lint runs
 - **Then:** it exits 1 naming ``increment 1: `Depends on:` is blank``, or
   naming `Depends on` for the ledger file
+- **And:** the first active §0 floor requires a schedulable Phase on every
+  row from there. Name a missing or invalid token by increment. Warn on older
+  mixed rows. Refuse malformed, repeated, reversed or orphaned floors.
 - **Check:** covered — tests/test-grill-lint.sh::fails (case 4, the blank field; case 17, the field missing from the increment's own file)
 
 ### Contract: GRILL_LINT_FENCED_FIELD_VALUE_IS_NOT_BLANK
@@ -260,6 +263,8 @@ failing and exit 0 passing unless a contract says otherwise.
 - **When:** the lint runs, with and without `--list`
 - **Then:** its output equals the inline form's byte for byte and it exits 0;
   `--list` resolves the increments through the index
+- **And:** a §9 progress table that repeats an increment already read owes
+  no ledger path
 - **And:** an index row with extra columns and its path in a markdown link
   still resolves (case 21, `link_row.py`)
 - **Check:** covered — tests/test-grill-lint.sh::case_plant_layout_unchanged (G3f; cases 14 and 21 hold the list and the richer row)
@@ -413,6 +418,9 @@ file the `TEST_GLOBS` read carries its slug in code.
 - **When:** the lint runs
 - **Then:** it exits 1 naming `status active but unsigned by product,
   architect, tester`
+- **And:** a `#` standing alone starts a comment on the sign-off line, an
+  issue number such as `#12` does not. A heading inside a code fence is no
+  section, so it is never a duplicate
 - **Check:** covered — tests/test-spec-lint.sh::run_rc (case 9)
 
 ### Contract: SPEC_LINT_DUPLICATE_SLUG_FAILS
@@ -437,6 +445,8 @@ file the `TEST_GLOBS` read carries its slug in code.
 - **When:** the lint runs
 - **Then:** the first exits 1 naming ``implemented, but §10 row SHAPE_B is
   `red` ``; the second exits 0
+- **And:** a mapping table with no `Status` or `State` column is read from
+  its last cell
 - **Check:** covered — tests/test-spec-lint.sh::run_rc (case 12)
 
 ### Contract: SPEC_LINT_HEADLINE_NAMES_EVERY_UNCHECKED_DRAFT
@@ -489,7 +499,12 @@ file the `TEST_GLOBS` read carries its slug in code.
   requested block once. Show shared §9 lines and §10 rows once by source
   position under their own file and table. Each citation keeps its pointer.
   The first citation supplies the bounded body and any continuation range.
-  Another read starts fresh.
+  Print overlapping reference bodies once per source line. Another read
+  starts fresh.
+- **And:** match §9 by explicit target or exact legacy name. Read §10
+  cells with the same table parser as the gate, including escaped pipes
+  and optional outer pipes. Keep a standalone row without adding a header.
+  Ignore fenced examples when selecting criteria and rows.
 - **Check:** covered — tests/test-spec-lint.sh::slice-rows
 
 ### Contract: SPEC_LINT_SLICE_EXIT_NAMES_WHAT_IT_FOUND
@@ -825,6 +840,9 @@ the `_schema.md` rule each contract holds.
 - **Then:** the mapping is a dict of its values, both lists are lists of
   strings, a quoted value loses its quotes, `max_spawn_depth: 2` is the
   integer 2, and the body after the closing `---` is returned unchanged
+- **And:** a comment after `plant:` leaves the map open for its indented keys
+- **And:** `graph-lint.py` still reads a plant fact written as an inline list
+  or a number as declared
 - **Check:** covered — tests/test_frontmatter_contract.py::test_a_nested_mapping_keeps_its_values
   (with test_a_block_list_parses, test_quoting_protects_a_hash_and_a_bracket,
   test_integers_are_coerced_and_the_body_survives)
@@ -1089,3 +1107,10 @@ case that needs an installed plant shares the module's single install
 - 2026-12-21. A harvest correction. SPEC_LINT_NO_SPECS_DIRECTORY_IS_A_SKIP moves
   the specs directory with `--root` and refuses a root that is not there;
   SPEC_LINT_CRITERION_MAPS_TO_A_DECLARED_CONTRACT skips a hyphenated label.
+- 2026-12-26. Check the first schedulable phase token at active plan
+  boundaries. Keep historical mistakes visible through warnings.
+- 2026-12-26. Keep acceptance criteria, test rows and bounded excerpts tied to their sources.
+- 2026-12-26. Recognize a comment on the plant map header.
+- 2026-12-28. A progress table, a fenced heading, an issue number on the sign-off
+  line, a renamed status column and a list-valued plant fact no longer change
+  what the linters conclude.

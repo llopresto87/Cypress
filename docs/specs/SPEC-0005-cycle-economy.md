@@ -10,7 +10,7 @@ status_evidence: tests/test_graph_lint.py, tests/test_agent_lint.py, tests/test-
 ## 0. Metadata
 
 - **Identifier:** SPEC-0005-cycle-economy
-- **Version:** 0.37 (one test run per question, rulings that wait on nobody, a design held only by its own inputs, 2026-12-22), 0.36 (decision fidelity and scoped verification, 2026-12-17), 0.35 (umbrella history and lettered increment IDs, 2026-12-13), 0.34 (first-case pointer, review handoff and proof of test execution, 2026-12-13), 0.33 (one evidence lifecycle for gate and precheck, interpreted gate results, substantive sheet validation, one test-owner determination, scoped precheck, recorded acceptance, 2026-12-04); 0.32 (build sheets, quiet gate, precheck, per-increment records, 2026-12-04); 0.31 (execution economy: design-v2 digest, one-call token ledger, direct-execution attribution, 2026-12-04); 0.30 (a `Visual design:` path may sit in backticks and the design directory may be a symlink, 2026-12-03; 0.29 the design latitude bounds functional scope and structure, not interface quality, 2026-12-03; 0.28 a §9 row's optional `Visual design:` leaves join its design, 2026-12-03; 0.27 a brief's reading scope, slicing by behavior, out-of-scope siblings and what the review ratios leave out, 2026-12-01; 0.26 design readiness and review outcomes in the cycle driver and the brief composer, implementer effort raised for consequential work, 2026-12-01; 0.25 three text rules contracted and two adopted rule homes listed, 2026-11-30; 0.24 the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
+- **Version:** 0.43 (superseded reviews and ID reconciliation, 2026-12-28), 0.42 (route validity, 2026-12-26), 0.41 (author scope and shared gate failures, 2026-12-26), 0.40 (prerequisite chains and test receipts, 2026-12-26), 0.39 (component verdicts and shared requirements, 2026-12-26), 0.38 (review scope and delivery evidence, 2026-12-26), 0.37 (one test run per question, rulings that wait on nobody, a design held only by its own inputs, 2026-12-22), 0.36 (decision fidelity and scoped verification, 2026-12-17), 0.35 (umbrella history and lettered increment IDs, 2026-12-13), 0.34 (first-case pointer, review handoff and proof of test execution, 2026-12-13), 0.33 (one evidence lifecycle for gate and precheck, interpreted gate results, substantive sheet validation, one test-owner determination, scoped precheck, recorded acceptance, 2026-12-04); 0.32 (build sheets, quiet gate, precheck, per-increment records, 2026-12-04); 0.31 (execution economy: design-v2 digest, one-call token ledger, direct-execution attribution, 2026-12-04); 0.30 (a `Visual design:` path may sit in backticks and the design directory may be a symlink, 2026-12-03; 0.29 the design latitude bounds functional scope and structure, not interface quality, 2026-12-03; 0.28 a §9 row's optional `Visual design:` leaves join its design, 2026-12-03; 0.27 a brief's reading scope, slicing by behavior, out-of-scope siblings and what the review ratios leave out, 2026-12-01; 0.26 design readiness and review outcomes in the cycle driver and the brief composer, implementer effort raised for consequential work, 2026-12-01; 0.25 three text rules contracted and two adopted rule homes listed, 2026-11-30; 0.24 the `--scan` reader, 2026-11-30; 0.23 evidence-first, 2026-11-30, §12; earlier: 0.22, the security path: TRUST_PATH_TAKES_THE_SECURITY_PASS, TRUST_MARKER_IS_SETTLED, SECURITY_CONTRACTS_CARRY_ADVERSARIAL_RED_CONTROLS, ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES, AGENTS_RECOMPOSE_FROM_THE_NODES_ON_DISK, MAIN_SESSION_PLAYS_THE_ORCHESTRATOR, 2026-11-09; every amendment is dated in §12)
 - **Status:** see frontmatter (single home)
 - **Owner:** architect
 - **Date:** 2026-09-28
@@ -498,10 +498,32 @@ starts at `status:`. `expertise_gap:` stays, held by HANDBACK_STARTS_AT_STATUS.
 - **Given:** a plant with `docs/graph/brief.py` and a plan at `docs/graph/plans/grill.md`
 - **When:** a brief is composed with `--role`, `--spawn-id`, `--route`,
   `--effort` and, for one spawn, `--emulated "<reason>"`
-- **Then:** `docs/graph/plans/spawns.jsonl` gains one JSON line per brief with
-  the spawn_id, role, route, effort and emulation, and
-  `brief.py --log` prints one attribution line per spawn_id
-- **And:** a spawn_id already logged for another role is refused (exit 2)
+- **Then:** `docs/graph/plans/spawns.jsonl` gains one JSON line per new spawn
+  with the spawn_id, role, route, effort, emulation and composition digest.
+  `brief.py --log` prints every attribution in issue order.
+- **And:** new IDs match `[a-zA-Z0-9_][a-zA-Z0-9._-]*`. The brief and direct
+  writers reserve them under one lock beside the plan. A second mint exits
+  2 even for the same role. Only `--direct` allocates `direct.N`, above
+  every existing ordinal, including old specialist and usage records.
+- **And:** `--retry` recovers the identical composition of a single logged
+  spawn. A changed task part, assignment, route or rendered brief, an
+  unknown ID or a missing digest is refused. Recovery adds no row and
+  leaves the original request in place. A continuation goes to the existing
+  worker on its host with the same ID (`delegation.continuation`). A new
+  dispatch needs a fresh ID regardless of wording.
+- **And:** failed output creation records no dispatch. Writers preserve a
+  complete final record lacking a newline and refuse a torn record.
+  `--log` identifies unreadable lines and still displays the readable ones.
+- **And:** rows an earlier writer repeated for one dispatch count once. Such
+  a row has no composition digest and matches the first in every field but
+  the time, the dirty baseline and the batch notice.
+- **And:** any other repeat is a collision. `--log` names the ambiguous ID,
+  tasks and physical lines and exits 1. After the handbacks are checked,
+  `--reconcile ID --evidence REF` appends to `reconciled.jsonl` beside the
+  plan and leaves both ledgers intact. The record covers the occurrences as
+  they stand, so a further one blocks again. A reconciled ID stays out of the
+  metrics and supplies no security request or review. Its direct edits can
+  then be named by `--reviews-direct`, all of them together.
 
 ### Contract: TRUST_PATH_TAKES_THE_SECURITY_PASS
 - **Test file:** `tests/test_graph_lint.py`, `tests/test-brief.sh`, `tests/seed-lint.py`
@@ -576,7 +598,7 @@ starts at `status:`. `expertise_gap:` stays, held by HANDBACK_STARTS_AT_STATUS.
   is the literal `not recorded`, and stdout carries one line
   `tokens: <spawn_id> — <model> — input N, cache write N (5m N, 1h N), cache read N, output N — source: <source>`
   (exit 0)
-- **And:** a spawn_id the spawn log does not hold, one the ledger already
+- **And:** a missing, ambiguous or direct ID, one the ledger already
   holds, a count that is not a whole number, a key outside the schema, or a
   ledger line that is not a JSON record is refused (exit 2, one stderr line naming it), and the ledger is unchanged;
   the spawn log is never rewritten, and no price is stored
@@ -596,6 +618,15 @@ starts at `status:`. `expertise_gap:` stays, held by HANDBACK_STARTS_AT_STATUS.
 - **And:** a directory that is not one, or a ledger line that is not a JSON
   record, is refused (exit 2) and the ledger is unchanged; an id mentioned only
   after the spawn prompt does not make a transcript that spawn's
+- **And:** bulk capture matches the opening header's role and ID. It names
+  and skips ambiguous IDs while recording the unambiguous ones. Single
+  capture refuses a conflicting header and still accepts a transcript
+  without one. Both writers check existing records under the same lock as
+  the spawn writers.
+- **And:** bulk capture withholds new charges for a host event shared by
+  workers in the supplied files, including a replay of a recorded worker.
+  A shared event needs the same event UUID or request and message IDs.
+  Equal totals or equal local message IDs alone do not identify a replay.
 
 ### Contract: TOKEN_LEDGER_RECORDS_WORKER_TIME_FROM_HOST_TIMESTAMPS
 - **Test file:** `tests/test-brief.sh`
@@ -622,6 +653,11 @@ starts at `status:`. `expertise_gap:` stays, held by HANDBACK_STARTS_AT_STATUS.
   once from its last record, the 5m and 1h cache writes apart, the model,
   and `source: claude-code transcript`; a `<synthetic>` record counts for
   nothing; the second records `not recorded` for every count and the model
+- **And:** report a field total only when every contributing final record
+  supplies that count. Keep reported zero distinct from missing usage.
+  A partial list of models cannot identify all calls. Reject a cache split
+  exceeding its total on a final message or an individual usage row.
+  Withhold inconsistent cache amounts from summaries.
 
 ### Contract: TOKEN_LEDGER_READS_A_REAL_SUBAGENT_TRANSCRIPT
 - **Test file:** `tests/test-brief.sh`
@@ -661,8 +697,12 @@ starts at `status:`. `expertise_gap:` stays, held by HANDBACK_STARTS_AT_STATUS.
   record`, and a spawn log line with no composition time makes the Serial
   waits line `not recorded: <reason>`; no count is estimated
 - **And:** an empty spawn log prints one stderr line and exits 1, and a
-  trust-path review with no later security spawn still prints its BLOCK line
-  and exits 1; the key decisions, limitations and quality stay the lead's
+  trust-path review without a matching later security request prints its
+  BLOCK line and exits 1. The key decisions, limitations and quality stay
+  the lead's.
+- **And:** the metrics flag and exclude ambiguous spawn IDs from counts,
+  worker time and usage, including `--per-increment`. Differing token rows
+  also require reconciliation. A collision establishes no call count.
 
 ### Contract: BRIEF_NOTICES_AN_UNDERSIZED_BATCH
 - **Test file:** `tests/test-brief.sh`
@@ -731,8 +771,18 @@ starts at `status:`. `expertise_gap:` stays, held by HANDBACK_STARTS_AT_STATUS.
 - **Then:** the caller reads `SECURITY PASS REQUIRED after this review:` with
   both files on stderr, and the spawn log records them; a review of files no
   trust crosscut claims prints no such line
-- **And:** `--log` exits 1 with a `BLOCK:` line naming that review until a
-  `security` spawn is logged after it, then exits 0
+- **And:** `--log` exits 1 with a `BLOCK:` line naming each review still
+  awaiting a later `security` request. A later review of a unit and increment
+  replaces the earlier review's request for that increment, and owes its own.
+  An increment the later review does not cover stays owed. Match the unit, each increment and
+  the exact review revision. A missing revision matches only another
+  missing revision. Numeric and zero-padded IDs agree, lettered suffixes
+  stay distinct, and grouped or split requests must cover the whole review.
+- **And:** a later review of the same unit and increment renews the duty,
+  even if its file list shrank. A wholly unscoped review retains the
+  legacy ordering check, including a named review of a direct edit.
+  Once all requests are present, this check reports requested and exits 0.
+  Only Cycle checks returned verdicts, including blocked and accepted.
 
 ### Contract: IMPLEMENTER_WRITES_A_DESIGN_NOTE
 - **Test file:** `tests/seed-lint.py`
@@ -905,7 +955,9 @@ starts at `status:`. `expertise_gap:` stays, held by HANDBACK_STARTS_AT_STATUS.
 - **When:** `spec-lint.py` reads a live spec and a draft
 - **Then:** a run names its command and, once live, `→ <result>`; a review
   records `confirmed by reviewer spawn <id>` once live and may read `pending`
-  before; a covered contract names a `path::name` the suite holds in its code;
+  before; punctuation, a revision or the question asked may surround the
+  confirmation, and a sentence saying it is pending or missing is none; a
+  covered contract names a `path::name` the suite holds in its code;
   a declared-values table carries one run or review Check line held to the
   same rules
 - **And:** each missing piece is a hard failure naming the spec, the contract
@@ -1403,7 +1455,8 @@ GREEN wave has handed back.
   no increment by number, file or contract; and `ruling pass: owed — ...` or
   `ruling pass: not owed — no unruled question entry and nothing held`; exit 0
 - **And:** for implementer work of kind `increment`, use the assigned
-  numeric or lettered IDs in `increments` and the matching `unit`. The
+  numeric or lettered IDs in `increments`. A unit bounds evidence and
+  offers. Another unit cannot release a writer in the same checkout. The
   task may mention a dependency or no increment. Neither `first_case`
   nor a grouped precheck offer changes lane ownership. Check the unit
   before interpreting those markers. Keep task parsing for old entries
@@ -1442,6 +1495,10 @@ GREEN wave has handed back.
   prints `held: increment N — with increment M, which it depends on`
 - **And:** a held increment is in no ready line; a provisional entry holds
   nothing but makes the ruling pass owed
+- **And:** a fresh hold propagates through earlier landings. A governed
+  dependency needs current acceptance throughout its governed prerequisites.
+  A shared prerequisite can be checked once within a report. A later report
+  must check again. Leave unrelated work eligible.
 
 ### Contract: CYCLE_DRIVER_CHECKS_THE_RED_HASHES
 - **Test file:** `tests/test-cycle.sh`
@@ -1450,8 +1507,12 @@ GREEN wave has handed back.
 - **When:** `cycle.py --unit u` runs
 - **Then:** the report carries `mismatch: <path> — increment N recorded
   <12 hex>, now <12 hex|missing>` and the exit is 1
-- **And:** once the RED's own GREEN is committed its files are no longer
-  checked
+- **And:** committing a GREEN releases only its own writer. Every consumer
+  still checks the recorded test and fixture bytes, including at acceptance.
+  A ruling that changes them invalidates the dependent verdicts. The
+  expected-failure list is distinct from the test-integrity check. So does a
+  later planned write to the same file: the earlier RED is re-recorded with
+  `--ruling` and its GREENs reviewed again.
 
 ### Contract: CYCLE_DRIVER_REFUSES_MALFORMED_INPUT
 - **Test file:** `tests/test-cycle.sh`
@@ -1629,6 +1690,11 @@ A proposed merged dispatch contains exactly one eligible RED and its own GREEN.
 - **And:** the coverage warning uses the same router response, even on a
   notice. For a plan outside the normal plans directory the check names
   that plan to read its own spawn log. A changed graph still invalidates it.
+- **And:** accept a precomputed route only from the known plan schema with
+  the current task digest, an empty notice list and readable node ids.
+  Compare the graph files before routing and after hashing. If they differ
+  or a read fails, leave the route out. An unreadable graph at the worker’s
+  check returns stale.
 
 ### Contract: CYCLE_DRIVER_NAMES_THE_NEXT_SPAWN
 - **Test file:** `tests/test-cycle.sh`
@@ -1668,6 +1734,8 @@ A proposed merged dispatch contains exactly one eligible RED and its own GREEN.
   refused (exit 2);
   `--tree` takes every tracked file and every untracked file not ignored, outside
   `docs/graph/plans/`, so a file nobody named still changes the identity.
+  Missing or malformed commands, input lists, environments or external
+  flags cannot supply reusable evidence.
   Refuse `--tree` for a different checkout root, a gitlink or a direct child
   checkout, including an ignored one. Explicit `--input` still accepts named
   files. Without a tree identity, the gate runs without reuse or recording.
@@ -1792,6 +1860,11 @@ A proposed merged dispatch contains exactly one eligible RED and its own GREEN.
   and files another live lane names as not attributed, `scope: NOT ESTABLISHED`
   (exit 1) when git cannot support the attribution, and the sheet's acceptance
   items to answer in the handback
+- **And:** require a unique current author for a named single-row check.
+  Validate its assignment and Git baseline before starting a command and
+  after each result. A closed or superseded assignment cannot support a
+  handback. An implicit author has the same checks. With neither an ID
+  nor a recorded author, label the top-level worktree check as limited.
 - **And:** `precheck N,M --unit U --spawn ID --by implementer` can check
   one assigned batch. The composition-time `precheck_basis` binds the
   plan, ordered GREENs, role, baseline, row text, RED file hashes and
@@ -1833,9 +1906,16 @@ A proposed merged dispatch contains exactly one eligible RED and its own GREEN.
   declared non-test gate passes, omitted failures are counted with the log named,
   a timeout fails and records no evidence, a failure with only errors and no assertion says the test may never have reached the contract, a repeated pass on the same tree is
   `reused` until an input changes or `--rerun`, and no log is overwritten
-- **And:** behavioral reuse through gate or precheck needs `behavioral-test:v1`
-  proof on an eligible pass. A command containing the words `non-test` cannot
-  declare its own exemption. Interruptions leave no ledger row. A future or
+- **And:** behavioral reuse through gate or precheck needs `behavioral-test:v4`
+  proof on an eligible pass. Preserve reported failures and interruptions
+  across every component even when the displayed summary is truncated.
+  Older automatic passes require a rerun, including unmarked non-test
+  passes. A bare count or generic `ok` line supplies no proof. Read Rust
+  test summaries, require consistent JavaScript totals and retain a prefixed
+  unittest failure even if another suite succeeds.
+  A command containing the words `non-test` cannot
+  declare its own exemption. On interrupt, termination or hangup during a
+  gate the CLI stops its process group. Interruptions leave no ledger row. A future or
   undated instant or an invalid freshness interval cannot establish freshness.
 - **And:** only a pass with the same identifiable inputs before and after the
   command goes into the ledger. Bind a pass to its plan, unit, increment,
@@ -1870,6 +1950,42 @@ A proposed merged dispatch contains exactly one eligible RED and its own GREEN.
   A security verdict before the latest reviewer verdict cannot close it.
   Handoff advice
   supplies no verdict, permission or evidence of execution.
+- **And:** the review follows the same checkout as the named files. An
+  ambiguous cross-repository revision cannot clear an obligation.
+- **And:** a reviewed name is one exact file. Brackets, parentheses and `$`
+  are read literally. Globs, traversal and links are refused.
+- **And:** a row declares a planned deletion with `- Files deleted:`, naming
+  files also in `Files touched:`. Its verdict holds only while each named file
+  is absent from the disk, the index, `HEAD` and the reviewed revision, and
+  was once tracked. Any other missing file is refused.
+- **And:** before work on a whole spec, `start-spec SPEC-NNNN --unit U
+  --approval REF --gate COMMAND` freezes the approved scope and gate identity
+  without executing the command. `complete-spec SPEC-NNNN --unit U --gate
+  COMMAND` requires that same scope and explicit command, every required
+  landing and verdict, current checks and a fresh positive integrated tip.
+  If the final command also serves row gates, run it once at the end.
+  Record a failure against every matching row’s starting identity so a
+  previous pass cannot outlive contrary evidence.
+  Require a fresh unit before execution, applicable sign-offs across the
+  scope, stable shared §4 requirements and stable §10 coverage. Check
+  declared results, each active risk test and the accepted reviewer for a
+  review-kind receipt. Preserve intervening observations on a stale write. A signed draft can start. A skipped or
+  empty component anywhere in the integration report, a draft at close,
+  changed test inputs or retroactive approval cannot pass. An empty Rust
+  target and a Go package with no test files are not empty components when
+  another test ran; a report where nothing ran stays incomplete. A Vitest
+  expected failure counts as a test that ran.
+- **And:** recording a result changes no approved design: from a `run` Check,
+  everything from the first arrow after the first command, with a bare date
+  before it; from a `review` Check, its receipt. Outside a test count, only a
+  whole runner summary line reports a failure, not a failure word in a log.
+  A held or failed result exits 1. Malformed or changed scope exits 2.
+  `--accepted` stays a partial query even when it exits zero.
+- **And:** `lanes --unit U` lists individual outstanding assignments.
+  `close-lane N --unit U --assignment HASH --outcome returned|cancelled|superseded
+  --evidence REF` retires only that reservation, including one in a legacy
+  log. It supplies neither a landing nor a review. A new assignment, even
+  with the same label, remains visible.
 
 ### Contract: GOVERNED_BRIEFS_NAME_THEIR_INCREMENTS
 - **Test file:** `tests/test-brief.sh`
@@ -3770,7 +3886,7 @@ gives.
 | STALE_POINTER | X349 case_ce_stale_pointer | tests/test-seed-lint.sh | fixture (scope), `check_adopted_rule_homes` (batch 1b) | green |
 | HANDBACK_STARTS_AT_STATUS | X350, a row of the text-rules table: a `produced_by:` echo put back | tests/test-seed-lint.sh | fixture (scope), `check_text_rules` | green |
 | HANDBACK_STARTS_AT_STATUS | X351, a row of the text-rules table: the handback `expertise_gap:` line removed | tests/test-seed-lint.sh | fixture (scope), `check_text_rules` | green |
-| SPAWN_LOG_RECORDS_THE_ATTRIBUTION | X492 the log line, `--log`, `--emulated` and the re-mint refusal | tests/test-brief.sh | fixture | green |
+| SPAWN_LOG_RECORDS_THE_ATTRIBUTION | X492 attribution, emulation, concurrent direct and specialist mints, exact retry, interrupted writes and ambiguous usage or review. A repeated ID used to hide a row | tests/test-brief.sh | fixture | green |
 | TRUST_PATH_TAKES_THE_SECURITY_PASS | X494 TrustClaimTests: a path claimed by `repo:` and one by a file pattern name the trust crosscut; `trust: false` and subsystem paths name none; `trust:` on a subsystem is an error | tests/test_graph_lint.py | fixture | green |
 | TRUST_PATH_TAKES_THE_SECURITY_PASS | X495 the security brief carries the SECURITY PATH block byte for byte; a tester brief does not | tests/test-brief.sh | fixture | green |
 | TRUST_PATH_TAKES_THE_SECURITY_PASS | (none) the `TRUST_PATH_TAKES_THE_SECURITY_PASS` row of seed-lint's `TEXT_RULES`: `protocols/test-first.md` holds that the security pass is the one fix round of reviewer findings on the covered files; red id: `TRUST_PATH_TAKES_THE_SECURITY_PASS: protocols/test-first.md does not hold 'the security pass is their one fix round'` | tests/seed-lint.py | real-tree | green |
@@ -3826,7 +3942,7 @@ gives.
 | BRIEF_SEPARATES_READING_FROM_WRITING | (none) the `BRIEF_SEPARATES_READING_FROM_WRITING` rows of seed-lint's `TEXT_RULES`; red id: `BRIEF_SEPARATES_READING_FROM_WRITING: core/method/delegation-briefs.md does not hold 'The write list bounds edits, not understanding'`; seen red first | tests/seed-lint.py | real-tree | green |
 | PLAN_SLICES_BY_COHERENT_BEHAVIOR | (none) the `PLAN_SLICES_BY_COHERENT_BEHAVIOR` rows of seed-lint's `TEXT_RULES`; red id: `PLAN_SLICES_BY_COHERENT_BEHAVIOR: protocols/grill.md does not hold 'An increment is one coherent behavior'`; seen red first | tests/seed-lint.py | real-tree | green |
 | SIBLING_OUTSIDE_THE_WRITE_SCOPE_IS_RECORDED | (none) the `SIBLING_OUTSIDE_THE_WRITE_SCOPE_IS_RECORDED` row of seed-lint's `TEXT_RULES`; red id: `SIBLING_OUTSIDE_THE_WRITE_SCOPE_IS_RECORDED: protocols/recover.md does not hold 'A sibling manifestation outside that scope is recorded for its owner'`; seen red first | tests/seed-lint.py | real-tree | green |
-| REVIEW_BRIEF_NAMES_THE_SECURITY_PASS | X503 a review naming `app/trusted/session.py` with `app/trusted/gate.py` uncommitted prints both; a review of `app/ui/page.py` prints nothing; `--log` blocks until a security spawn follows; seen red first | tests/test-brief.sh | fixture | green |
+| REVIEW_BRIEF_NAMES_THE_SECURITY_PASS | X503 claimed and ordinary files, unscoped order, grouped requests and rechecks. A different unit, increment or revision used to clear the warning | tests/test-brief.sh | fixture | green |
 | IMPLEMENTER_WRITES_A_DESIGN_NOTE | (none) the `IMPLEMENTER_WRITES_A_DESIGN_NOTE` row of seed-lint's `TEXT_RULES`; red id: `IMPLEMENTER_WRITES_A_DESIGN_NOTE: agents/02-implementer.md does not hold 'restart of the component that holds state'`; seen red first | tests/seed-lint.py | real-tree | green |
 | RED_TEST_HOLDS_ITS_EVIDENCE | (none) the `RED_TEST_HOLDS_ITS_EVIDENCE` row of seed-lint's `TEXT_RULES`; red id: `RED_TEST_HOLDS_ITS_EVIDENCE: skills/test-first/SKILL.md does not hold 'again after rebuilding the component that holds the state'`; seen red first | tests/seed-lint.py | real-tree | green |
 | REVIEWER_CHECKS_STATE_AND_PLATFORM | (none) the two `REVIEWER_CHECKS_STATE_AND_PLATFORM` rows of seed-lint's `TEXT_RULES`; red: the require row named the missing sections and the forbid row the `spawn` line of the security section; seen red first | tests/seed-lint.py | real-tree | green |
@@ -4687,3 +4803,14 @@ kept outside the seed.
   SPECIFY_DESIGNS_TESTS_ONLY_WHERE_ONE_IS_OWED and REVIEWER_REOPENS_A_KIND_THAT_HIDES_LOGIC:
   the tester no longer designs tests at specify, findings start no tester, and
   CYCLE_DRIVER_MEASURES_THE_TEST_BUDGET only reports.
+- 2026-12-26 (version 0.38). X510 and X989 distinguish review scope,
+  assignment identity, shared RED evidence and the whole-spec integration
+  gate. X492 and X952 distinguish dispatch from verdict and usage.
+- 2026-12-26 (version 0.39). X510, X983 and X989 cover overlapping writes,
+  runner summaries, declared values, contract receipts and test identity.
+  Transcript sums retain per-field missingness.
+- 2026-12-26 (version 0.40). Follow prerequisite chains across landings, check runner totals, stop interrupted gates and distinguish shared usage.
+- 2026-12-26 (version 0.41). Check current authors before work, report the full scope and preserve failures shared by the final gate and individual rows.
+- 2026-12-26. Version 0.42 binds the response to the task before issuing a route and checks for graph edits during composition.
+- 2026-12-28. Version 0.43: a later review replaces an earlier request per increment, repeated legacy rows count once and `--reconcile` settles a checked collision. Both cases had blocked delivery for good.
+- 2026-12-28. A review confirmation keeps punctuation and a leading question.

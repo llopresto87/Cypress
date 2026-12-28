@@ -8,6 +8,8 @@ plans, evidence or prompts. Run the rest of the Phase 7 gates separately.
 """
 import argparse
 import ast
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -25,11 +27,8 @@ shapes = runpy.run_path(str(HERE / "graft-shapes.py"))
 HOSTS = {"claude-code", "opencode", "prime-agent", "codex", "github-copilot"}
 
 
-def workflow_files():
-    for tool in ("brief", "cycle", "agent_compose", "frontmatter", "source-index",
-                 "plant_walk", "source_readers", "source_paths", "code-anchor", "status-register"):
-        name = tool + ".py"
-        yield name, audit["DELIVERED_TOOLS"][name]
+def workflow_files(stamp):
+    yield from audit["delivered_tools"](stamp).items()
     for node in ("delegation-cycle-economy", "delegation-wave-integrity", "tiers",
                  "delegation-light-variants", "decision-economy", "vcs-posture"):
         name = f"method/{node}.md"
@@ -163,7 +162,12 @@ def inspect(plant, seed, ref=None, companion=None):
     hosts = tools.split() if isinstance(tools, str) else []
     if not hosts or set(hosts) - HOSTS:
         raise ValueError("confirm the installed hosts in .cypress/seed.json")
-    wanted = {name: (seed / src).read_bytes() for name, src in workflow_files()}
+    # Use the same rule as the graft gate, including standing deviations.
+    # An advanced stamp alone cannot prove the loaded instructions advanced.
+    with redirect_stdout(io.StringIO()) as report:
+        if not audit["_kernel_currency"](plant, seed):
+            raise ValueError(report.getvalue().strip())
+    wanted = {name: (seed / src).read_bytes() for name, src in workflow_files(stamp)}
     if companion:
         wanted[COMPANION_PROMPT] = reviewed_companion(wanted[COMPANION_PROMPT], companion)
     drift = [f"docs/graph/{name}" for name, body in wanted.items()
@@ -171,6 +175,14 @@ def inspect(plant, seed, ref=None, companion=None):
     prompt = plant / "EXPERT_SEED_INSTALL_PROMPT.md"
     if not prompt.is_file() or prompt.read_bytes() != (seed / "INSTALL_PROMPT.md").read_bytes():
         drift.append(prompt.name)
+    if "claude-code" in hosts:
+        # A pre-Bash hook can answer SessionStart even with today's matcher.
+        # Claude also has a separately installed router and its own reader.
+        for rel in (".claude/compact-hook.py", ".claude/agent-lint.py", ".claude/frontmatter.py"):
+            target = plant / rel
+            source = seed / audit["ADAPTER_MACHINERY"][rel]
+            if not target.is_file() or target.read_bytes() != source.read_bytes():
+                drift.append(rel)
     if drift:
         raise ValueError("missing or divergent workflow files: " + ", ".join(drift)
                          + ". Reconcile changes in Phase 3. Keep local work")
@@ -203,7 +215,10 @@ def main():
     plant, seed = args.plant.resolve(), args.seed.resolve()
     try:
         hosts, changes = inspect(plant, seed, args.adopt_engines_from, args.reviewed_companion)
-        shapes["check"](plant)
+        report = shapes["check"](plant)
+        notice = runpy.run_path(str(HERE / "graft-assignments.py"))["notice"](report["assignments"])
+        if notice:
+            print(notice)
         if args.adopt_engines_from:
             publish(changes)
             inspect(plant, seed, companion=args.reviewed_companion)

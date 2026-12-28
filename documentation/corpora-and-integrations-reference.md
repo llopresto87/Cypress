@@ -435,7 +435,7 @@ run the checks in §B.8.
 
 ## B.2 Claude Code
 
-Source: `integrations/claude-code/README.md`, `settings.json`, `route-hook.py`, `status-hook.py`.
+The [Claude Code adapter](../integrations/claude-code/README.md) documents how `settings.json` wires `route-hook.py`, `status-hook.py` and `compact-hook.py`.
 
 Claude Code reads on every session: `CLAUDE.md` (project memory at repo root),
 `.claude/agents/*.md`, `.claude/skills/*/SKILL.md`, and `.claude/commands/*.md`.
@@ -467,6 +467,11 @@ Claude Code reads on every session: `CLAUDE.md` (project memory at repo root),
   degrades to the full injection, the pointer line, or silence, so every
   prompt goes through). The frontmatter format (`name`, `description`, `tools`,
   `model`) is exactly what Claude Code expects, so the files work unchanged.
+- [Recovery after compaction](../integrations/claude-code/README.md#recovery-after-compaction)
+  compares current Markdown files with revisions observed in the main
+  session, including supported Bash reads. Reopen required files and
+  reconcile changes before continuing. A path from a plan or brief alone
+  does not establish a read. Include unsupported shell reads in the handoff.
 - **Bounded execution before every shell call:** `.claude/bound-hook.py` (`PreToolUse`, matcher `Bash`) refuses a blocking-prone command that carries neither an explicit bound nor a detached launch, printing both accepted forms; it is the one hook wired without `|| true`, because a guard that cannot block is not a guard. Doctrine: `core/method/bounded-execution.md` §14, "A command that may outlive its session is bounded" (`toolcraft.bounded-execution`).
 - **Status register at session start:** `.claude/status-hook.py` runs once on
   `SessionStart`, runs `docs/graph/status-register.py --summary` (a frontmatter

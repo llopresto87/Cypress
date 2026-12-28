@@ -61,6 +61,11 @@ are explicit and recorded in grill.md §9.
 - A plan exists in `docs/graph/plans/grill.md` §9 with the increments
   named, in dependency order, `grill-lint.py` green.
 - The relevant libraries are wikified in `docs/graph/libraries/`.
+- For a whole governed spec, confirm that the lead froze this scope before
+  dispatch with `cycle.py start-spec SPEC-NNNN --unit U --approval REF
+  --gate COMMAND`. Use the existing authorization and a fresh unit.
+  Keep the approved integration command for delivery. A slice can proceed
+  on its own evidence without claiming completion of the whole spec.
 
 If any of these is missing, back up to the protocol that produces it
 (`specify`, `grill`, `ingest-library`) rather than starting test-first.
@@ -150,8 +155,12 @@ point that enforces the rule (`brief.py --role tester --security-path` embeds it
 each aimed at the enforcement point rather than the surface that presents it:
 green then means the threat model holds, beyond the controls the spec plants.
 After REVIEW the session spawns `security` once (`brief.py --role security`,
-which embeds the same block) with why the pass is required and every reviewer
-finding on the covered files whatever its rating; it confirms the controls,
+which embeds the same block). Its brief repeats the review's `--unit`,
+`--increments` and `--revision`, while that candidate is still staged. Reviews
+at different revisions take one such brief each, and a later review of an
+increment replaces the earlier one's request. The pass is briefed with why it
+is required and every reviewer finding on the covered files whatever its
+rating. It confirms the controls,
 runs each class against the diff, and leaves in the tree only a probe that failed
 and a control no existing test holds; the rest it deletes and names. Each finding is classified before it is fixed (reachable,
 what it would permit, and the owner of its cause, `protocol.recover`). A probe the security spawn left that fails for the
@@ -253,7 +262,10 @@ costs about 40 cache reads, so the handoff costs more than it saves.
 ### COMMIT — record the increment
 
 1. **Review first.** Hand the diff the implementer reviewed itself, its
-   evidence and the §9 row to `reviewer`. A Critical or Major finding goes
+   evidence and the §9 row to `reviewer`. For governed work stage only the
+   candidate in its owning checkout. Use the full `git write-tree` ID for
+   `--revision` on each independent brief and verdict. Land that exact
+   tree. Recheck a changed candidate. A Critical or Major finding goes
    to the owner of its cause (`protocol.recover`): for the code, a fresh
    `implementer` spawn briefed with the finding and the diff, and a fresh
    `reviewer` checks the fix diff and the assumptions it touched

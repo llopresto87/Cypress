@@ -1,5 +1,134 @@
 # Changelog
 
+## 14.1.7 — stop blocking finished work (2026-12-28)
+
+A review of the changes since 14.0.0 found places where finished work could not be accepted, and one guard that had weakened. These are fixed.
+
+- The shell guard again checks `bash -c`, `sh -c` and `eval` commands behind wrappers such as `flock`, `watch` and `xargs`.
+- A replaced review no longer blocks delivery. Repeated spawn rows from older logs count once. A real ID collision can be cleared with `brief.py --reconcile ID --evidence REF`, which leaves the logs as they are.
+- Runs with an empty Rust or Go test target can pass when other tests ran. Ordinary log lines no longer turn a passing run into a failure.
+- An increment can delete a file if its row declares it under `Files deleted:`. Paths with brackets or parentheses can be reviewed.
+- A re-install no longer stops halfway on a `plant:` block with lists or hyphenated keys.
+- The spec and plan checks again catch open rows under a renamed status column, and accept punctuation, fenced headings and progress tables. Grafts accept ordinary spec index tables.
+- Recovery after `cd` records the files that were read.
+- CYPRESS Workspace: middle click pastes the newest selection on X11, Relocate keeps history with a folder that still exists, and several clipboard, file-watch and settings-loading faults are fixed.
+
+### Upgrading
+
+This is the first tagged release since 14.0.0. If you are coming from 14.0.0, also read the 14.0.1 to 14.1.6 entries in `CHANGELOG.md`.
+
+Run the normal graft. A specification approved while a check result was recorded in it may report a changed scope once; approve it again. A wrapper that hides a test runner's exit code is now caught only when it prints a standard runner summary.
+
+The Workspace changes were tested on macOS. The Linux and Windows code was type-checked at most, and nothing was run on either.
+
+## 14.1.6 — route the work a specialist will do (2026-12-26)
+
+A request for a threat model can now reach security even when the subject is a screen layout. A missing record of a settled decision can reach the docs librarian even when the decision concerns delegation. The router checks the requested work against the installed roles. When several roles claim it or the request is unclear, the full task still determines the ranking.
+
+Use the actor named by the protocol when there is one. For unassigned work, confirm the suggestion against the complete request before spawning anyone.
+
+### Upgrading
+
+Refresh the installed `agent-lint.py` through the normal graft. Keep the project’s own routing baseline. These changes need no charter edits. The checks cover scripted requests and a staged plant. Live dispatch, implementation quality and API cost remain unmeasured.
+
+## 14.1.5 — keep routes tied to the task (2026-12-26)
+
+A full stop at the end of a request could cost a specialist the recommendation. Both routers now keep the last word intact. A word inside a compound can no longer hide a stronger match elsewhere in the same text.
+
+A worker could receive an old list of nodes under a fresh fingerprint if someone edited the graph during routing. The brief now checks the router’s task and the graph around that call. When the evidence is missing or stale, the worker runs its own route. An unreadable graph also sends the worker back to routing.
+
+The installer now fills missing facts inside the `plant:` block only. It saves the existing index before changing it. The graft audit reports `FACTS-FILLED` only if replaying that edit accounts for every byte. Comments on the block header and blank lines between fields no longer hide the facts from workers.
+
+### Before resuming
+
+If the graph changed while you were preparing work on an older version, reroute the affected task. Check the installed graph engine when grafting a plant with local routing changes. Unchanged graphs keep their fingerprints.
+
+Checks used disposable plants and scripted responses. Live host behavior, model quality and API savings remain unmeasured.
+
+## 14.1.4 — check the assignment before starting a gate (2026-12-26)
+
+A single-row precheck now stops before launching a job if the named author has no current assignment or its Git baseline no longer holds. If the assignment changes during the job, reconcile the lane before retrying. The scope report lists every file that needs an explanation. When an integration command also checks individual rows, a failure invalidates earlier passes on the same inputs for each matching row.
+
+The spec reader now follows the requested contract through escaped table separators and similar names. It skips examples inside fences and prints overlapping reference text once. The shell hook checks each step in a compound command. A detached job no longer excuses a separate foreground command. A timeout on a quoted script covers its steps.
+
+### Before resuming
+
+Check the current assignment with `cycle.py lanes`. Reopen any slice that may have shown another contract’s test. If a matching integration run failed on an older version, rerun the affected checks. The driver cannot reconstruct failures that the old ledger omitted.
+
+The checks used disposable plants and scripted tool calls. Live host behavior, model quality and API savings remain unmeasured.
+
+## 14.1.3 — keep a failed prerequisite visible across landings (2026-12-26)
+
+If the first change in a chain loses its approval, a later change can no longer start just because the middle one landed. The driver checks a shared prerequisite once per report and checks again on the next request. Unrelated work can still proceed.
+
+### Before resuming
+
+- Rerun older automatic gates. The driver checks Rust test summaries, conflicting JavaScript totals and failures in prefixed unittest output. Interrupting a gate stops its process group. A malformed evidence record requires a new run.
+- Check every host recorded by the plant after a partial upgrade. Readiness now catches missing tools and stale routers. Check for restored protocols even if the old stamp is missing.
+- Review ambiguous usage before reporting costs. Bulk capture skips duplicate events it can identify across worker files. Inconsistent cache counts and incomplete model attribution no longer support a full breakdown.
+
+### Session recovery
+
+Prime keeps pending parent instructions through a session switch. OpenCode reserves recovery for the orchestrator and retries missing messages after a partial delivery.
+
+The checks used disposable plants and scripted host events. Live model behavior, subscription usage and whole-spec API savings remain unmeasured.
+
+## 14.1.2 — keep failed checks and project decisions visible (2026-12-26)
+
+A wrapper could print a failed test summary, finish with a passing suite and leave reusable evidence. The driver now keeps the earlier failure. It reads quiet pytest output, pairs each unittest count with its verdict and requires a package and timing or cache result for Go. An older behavioral pass needs a fresh run.
+
+### Before resuming a specification
+
+Keep the original plan, evidence and approvals. An older approval may omit shared §4 instructions or declared values. If the driver reports a scope change, compare the approved spec with the current one and resolve the difference with the owner. Start any newly approved work in a fresh unit. Changing a real §10 status from red to green is progress. Changing the test or its coverage needs a new decision. An older mapping cell can record both RED and GREEN. Confirm its current state before closing a unit. Each slice’s declared values need their own check.
+
+The driver checks review references against the accepted assignments for the named contracts. If another invocation changed the batch record, reread the unit before retrying. An overlapping update can no longer erase a failure. The plan reader also follows decisions into ledger leaves and keeps the final dependency in lists such as `1, 2, and 3`.
+
+### Plant maintenance and delivery
+
+- Check projection directories and kernel contents during upgrades. Reconcile a customized import before switching from compose to replace with `--keep-diverged`. A missing projection or a self-import now blocks adoption.
+- Resolve duplicate coverage decisions and ambiguous adaptations before rewriting them. Spec conversion keeps previous backups. Migration preserves existing fields and can fill an empty status from the document.
+- Linked installations can find the local graph from deep directories. A nested checkout stops the search. OpenCode and Prime retain pending parent instructions while session depth is unknown. A heading inside a fenced example no longer cuts off an assigned method section.
+- The source index rechecks nested project boundaries and reports local HTTP tests even when another uncertain link surfaced first. Anchors distinguish child edits from changes to the revision selected by the parent.
+- Missing usage stays visible for each token category. The metrics reader flags coverage above the number of spawns. Preserve old records separately when comparing totals.
+
+These checks use disposable repositories, synthetic events and scripted verdicts. Live host behavior, costs and model quality remain unmeasured.
+
+## 14.1.1 — keep the approved work, the review and the tested code together (2026-12-26)
+
+A passing integration suite could hide a failed check named in the plan. `complete-spec` now requires current evidence for every declared GREEN gate. To run a missing check, inspect its command and supply it explicitly with `--row-gate`. A matching integration command runs once. Commit product inputs before verification. A dirty dependency or a change during the run can block the result.
+
+### Planning and review
+
+- Start new whole-spec work in a fresh unit. Older scope records lack the starting commits. Preserve those records and reconcile any work already done with the owner before resuming.
+- The driver checks scope and sign-offs again before recommending an assignment. A matching subject in older history cannot land new work. A governed dependency needs current acceptance. Unrelated increments can proceed.
+- Review an exact staged candidate with `git write-tree` in the owning checkout. The driver checks that the reviewed tree lands and the reviewed paths still match. A new review request needs a new verdict. Moving a file out of a trust path keeps the security requirement.
+
+### Upgrading
+
+Review the list of historical increments in the graft proposal. Exclude new and reopened work, including lettered increments, and split contradictory phases. Confirm local hook changes. On Claude Code, graft checks the recovery script as well as the matcher. Reading an instruction with the same filename as the active plan or brief no longer displaces that record.
+
+Checks used disposable repositories, scripted verdicts and host events. Live model decisions, active host delivery, project outcomes and cost remain unmeasured.
+
+## 14.1.0 — checking a whole specification before delivery (2026-12-26)
+
+For an approved specification governed by the build plan, run `cycle.py start-spec` before implementation. It records the scope and the integration command without running tests. Before claiming completion, run `cycle.py complete-spec` with that same command. It checks every required increment and review, runs the integration tests afresh and checks that the evidence still holds. You still owe follow-up and sign-offs. `--accepted` covers only work that has landed and can succeed with nothing to check.
+
+### Review and assignments
+
+- Review follows the repository that owns the files. Split work across repositories so each review names the right paths and commit. A shared test or fixture stays under review through integration, even after the first change that uses it lands.
+- The dispatch log matches security requests to the review’s unit, increments and revision. The cycle driver checks the verdict separately.
+- Each new dispatch needs a unique ID. Use `brief.py --retry` to recover an identical brief. The log shows repeated historical IDs separately. Use `cycle.py lanes` to inspect reservations and `close-lane` with evidence when a writer has stopped.
+
+### Before you upgrade
+
+Review the graft report for missing planning boundaries, outdated status cells in the specification index, repeated IDs and older task references. Apply only the changes covered by the reviewed digest. Confirm the first new or reopened increment when planning resumes. From the first boundary, each increment needs one phase. Split mixed rows.
+
+On Claude Code, graft can extend the original recovery matcher after review. It preserves local hooks. Recovery can flag changed files from supported shell reads and list sources from the recent plan and brief. Reopen required sources before resuming. A reference alone cannot establish what the session read or retained.
+
+### Verification limits
+
+A rehearsal on a disposable copy checked migration and preservation of local hooks. Live Claude Code recovery, actual worker behavior and production rollout remain unverified.
+
 ## 14.0.0 — independent tests and safer upgrades (2026-12-22)
 
 When a change needs a new test, the tester writes it and shows how it fails. The implementer then changes the code and runs the relevant checks. An independent reviewer gives a verdict on each change, even when reviewing a batch. The full suite still runs once per integrated batch.

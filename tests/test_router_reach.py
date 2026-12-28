@@ -105,6 +105,18 @@ class TenseDoesNotChangeTheRoute(unittest.TestCase):
          "author graph nodes for the subsystem"),
     ]
 
+    def test_sentence_ending_keeps_the_specialist_evidence(self):
+        """PUNCTUATION_DOES_NOT_CHANGE_A_TERM covers rank and abstention."""
+        for task in ("make the failing test pass", "select client.v2",
+                     "source/a.readme", "from scratch", "trust-path"):
+            expected = AL.score(AGENTS, task)
+            for mark in ".!;:?,":
+                with self.subTest(task=task, mark=mark):
+                    self.assertEqual(AL._terms(task + mark), AL._terms(task))
+                    self.assertEqual(AL.score(AGENTS, task + mark), expected)
+        self.assertIn("client.v2", AL._terms("client.v2.")[0])
+        self.assertIn("source/a.readme", AL._terms("source/a.readme.")[0])
+
     def test_inflection_does_not_change_the_top_pick(self):
         """Asserts SPEC-0002 AN_INFLECTION_MATCHES_THE_WORD_IT_INFLECTS."""
         for a, b in self.PAIRS:
@@ -116,6 +128,58 @@ class TenseDoesNotChangeTheRoute(unittest.TestCase):
                 self.assertEqual(na, nb,
                                  f"inflection changed the route: {a!r} -> {na}, "
                                  f"{b!r} -> {nb}")
+
+
+class RequestedWork(unittest.TestCase):
+    """The object requested and the topic it concerns can have different owners."""
+
+    def setUp(self):
+        def role(name, *triggers):
+            return AL.Agent(pathlib.Path(name + ".md"),
+                            {"name": name, "routing_triggers": list(triggers)}, "")
+        self.writer = role("alder", "prepare a migration guide", "record findings in the handbook")
+        self.builder = role("birch", "choose the storage partition layout and retention policy")
+        self.roster = [self.writer, self.builder]
+
+    def test_owner_follows_the_requested_work(self):
+        """REQUESTED_WORK_HAS_ONE_TRIGGER_OWNER."""
+        for task in ("Draft a migration guide for the storage partition layout.",
+                     "For the storage partition layout, draft a migration guide.",
+                     "Subject: storage partition layout\nRequested work: draft a migration guide.",
+                     "The storage partition layout we approved is not recorded in the handbook.",
+                     "Choose the storage partition layout and retention policy"):
+            with self.subTest(task=task):
+                scores = AL.score(self.roster, task)
+                self.assertIs(scores[0][1], self.builder if task.startswith("Choose") else self.writer)
+                self.assertIn(AL.confidence(scores), {"HIGH", "MEDIUM"})
+
+    def test_signed_off_subject_does_not_assign_the_work(self):
+        for task, owner in (("Prepare a threat model for the library wiki page.", "security"),
+                            ("The release rules we ratified were never recorded in the graph.",
+                             "docs-librarian")):
+            with self.subTest(task=task):
+                scores = AL.score(AGENTS, task)
+                self.assertEqual(scores[0][1].name, owner)
+                self.assertIn(AL.confidence(scores), {"HIGH", "MEDIUM"})
+
+    def test_no_override_without_a_single_owner_and_one_request(self):
+        topic = "the storage partition layout"
+        for task in ("Draft a guide for " + topic,
+                     "Draft a migration guide and choose " + topic,
+                     "Draft a migration guide for the partition layout and choose the retention policy.",
+                     "Review the migration guide for " + topic,
+                     "The storage partition layout we never agreed is not recorded in the handbook.",
+                     "The storage partition layout we approved is recorded in the handbook.",
+                     "Do not draft a migration guide for " + topic,
+                     "Choose " + topic + " for the migration guide",
+                     "Is " + topic + " recorded in the handbook?",
+                     "The storage partition layout is not recorded in the handbook. Choose the policy."):
+            with self.subTest(task=task):
+                self.assertIs(AL.score(self.roster, task)[0][1], self.builder)
+        other = AL.Agent(pathlib.Path("elm.md"),
+                         {"name": "elm", "routing_triggers": ["author a migration guide"]}, "")
+        self.assertIs(AL.score(self.roster + [other], "Prepare a migration guide for " + topic)[0][1],
+                      self.builder)
 
 
 class Reach(unittest.TestCase):
@@ -185,6 +249,13 @@ class RoutersScoreAlike(unittest.TestCase):
         (SUPPLY.format("/"), "supply/chain", 2, "graph"),
         (SUPPLY.format("."), "supply.chain", 2, "graph"),
         ("expertise.ef-core", "ef-core", 2, "id"),
+        ("refresh the nodes.", "node", 2, "both"),
+        ("command-line node-graph nodes", "node", 2, "both"),
+        ("nodes node-graph", "node", 2, "both"),
+        ("batch-reviews review", "reviews", 2, "both"),
+        ("review batch-reviews", "reviews", 2, "both"),
+        ("batch-reviews.", "review", 1, "both"),
+        ("client.v2.", "client.v2", 2, "both"),
     ]
 
     def test_routers_score_alike(self):

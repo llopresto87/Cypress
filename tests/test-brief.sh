@@ -136,12 +136,12 @@ rc=0; so="$(pq tester p4.3 2>"$P4/err")" || rc=$?
 rm -rf "$P4"
 [[ $x4 == 0 ]] && ok "X991 PRIME_CHILD_BRIEF_READS_THE_CHARTER_THE_COMPOSER_READS: a quoted name composes to the --text bytes, an id is refused, an ambiguous name exits 2 with nothing on stdout" \
   || bad "X991 PRIME_CHILD_BRIEF_READS_THE_CHARTER_THE_COMPOSER_READS" "$why"
-ptr="$(cd "$T" && "$PY" docs/graph/brief.py --role tester --spawn-id orchestrator.3.tester.1 \
+ptr="$(cd "$T" && "$PY" docs/graph/brief.py --role tester --spawn-id orchestrator.3.tester.2 \
       --task "write the RED tests for SPEC-0001 increment 2" --route "protocol.test-first RED names tester" \
-      --part part.txt --out docs/graph/plans/u/briefs/orchestrator.3.tester.1.md)"
-[[ $(wc -l <<<"$ptr") -le 3 ]] && grep -q 'docs/graph/plans/u/briefs/orchestrator.3.tester.1.md' <<<"$ptr" \
+      --part part.txt --out docs/graph/plans/u/briefs/orchestrator.3.tester.2.md)"
+[[ $(wc -l <<<"$ptr") -le 3 ]] && grep -q 'docs/graph/plans/u/briefs/orchestrator.3.tester.2.md' <<<"$ptr" \
   && ! grep -q 'GRAPH DISCIPLINE' <<<"$ptr" \
-  && grep -q 'GRAPH DISCIPLINE' "$T/docs/graph/plans/u/briefs/orchestrator.3.tester.1.md" \
+  && grep -q 'GRAPH DISCIPLINE' "$T/docs/graph/plans/u/briefs/orchestrator.3.tester.2.md" \
   && ok "--out writes the brief to the file and prints only a pointer" || bad "--out" "pointer or file wrong"
 L="$T/docs/graph/plans/spawns.jsonl"
 "$PY" - "$L" <<'PY' && ok "X492 SPAWN_LOG_RECORDS_THE_ATTRIBUTION: each composed brief is logged: spawn_id, role, route, effort" || fail=1
@@ -259,6 +259,217 @@ rc=0; msg="$(cd "$T" && "$PY" docs/graph/brief.py --log 2>&1 >/dev/null)" || rc=
 rc=0; (cd "$T" && "$PY" docs/graph/brief.py --log >/dev/null 2>&1) || rc=$?
 [[ $rc -eq 0 ]] || { bad "X503 REVIEW_BRIEF_NAMES_THE_SECURITY_PASS" "--log still blocks after the security spawn: rc $rc"; x503=1; }
 [[ $x503 == 0 ]] && ok "X503 REVIEW_BRIEF_NAMES_THE_SECURITY_PASS: a trust-path review names the pass; --log blocks until a security spawn follows"
+# One obligation per reviewed increment, including lettered and grouped rows.
+"$PY" - "$T" <<'PY' && ok "X503 scoped security requests and rechecks" || bad "X503" "security request scope"
+import json, subprocess, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+plan = root/"docs/graph/plans/security/grill.md"
+plan.parent.mkdir(parents=True)
+log = plan.with_name("spawns.jsonl")
+def check(*rows, blocked, requested=True):
+    log.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    p = subprocess.run([sys.executable, "docs/graph/brief.py", "--plan", plan, "--log"],
+                       cwd=root, capture_output=True, text=True)
+    assert p.returncode == int(bool(blocked)), (rows, p.stdout, p.stderr)
+    for sid in blocked:
+        assert "BLOCK: " + sid in p.stderr, p.stderr
+    if not blocked and requested:
+        assert "security requested" in p.stdout.lower() and "verdict" in p.stdout.lower(), p.stdout
+    elif not requested:
+        assert "security requested" not in p.stdout.lower(), p.stdout
+r = dict(role="reviewer", spawn_id="r", task="review", route="r", trust=["src/auth"],
+         unit="a", increments=["08b", 9], review_revision="a"*40)
+s = dict(r, role="security", spawn_id="s", trust=[], increments=[9, "8b"])
+for change in [dict(unit="b"), dict(increments=["8", 9]), dict(review_revision="b"*40),
+               dict(review_revision=""), dict(increments=[9]), dict(increments="9,8b")]:
+    check(r, dict(s, **change), blocked=["r"])
+check(s, r, blocked=["r"])
+check(r, s, blocked=[])
+check(r, dict(s, increments=["8b"]), dict(s, spawn_id="s2", increments=[7, "9"]), blocked=[])
+again = dict(r, spawn_id="recheck", trust=[], increments=["8b"])
+check(r, s, again, blocked=["recheck"])
+check(r, s, again, dict(s, spawn_id="s2"), blocked=[])
+check(r, s, dict(again, unit="other"), blocked=[])
+# A clean review still owes the pass established by a prior author. Only
+# the shared scope inherits it. The request must follow the actual review.
+clean = dict(r, trust=[])
+author = dict(spawn_id="writer", role="implementer", security_path=True, unit="a", increments=["8b"])
+check(author, blocked=[], requested=False)
+check(author, clean, blocked=["r"])
+check(author, s, clean, blocked=["r"])
+check(author, clean, dict(s, review_revision="b"*40), blocked=["r"])
+check(author, clean, dict(s, increments=[9]), blocked=["r"])
+check(author, clean, dict(s, increments=["8b"]), blocked=[])
+check(author, clean, s, dict(again, review_revision="b"*40), blocked=["recheck"])
+check(dict(author, role="tester", security_path=False, trust=["src/auth"]), clean, blocked=["r"])
+# Legacy scoped assignments can carry just their explicit kind.
+for role, kind in [("implementer", "trust,fix"), ("tester", "red-trust")]:
+    explicit = dict(author, role=role, kind=kind, security_path=False)
+    check(explicit, clean, dict(s, increments=[9]), blocked=["r"])
+    check(explicit, clean, dict(s, increments=["8b"]), blocked=[])
+check(dict(clean, kind="first-trust"), dict(s, increments=["8b"]), blocked=["r"])
+check(dict(author, unit="b"), clean, blocked=[], requested=False)
+check(dict(author, increments=[8]), clean, blocked=[], requested=False)
+check(dict(author, unit="", increments=[]), clean, blocked=[], requested=False)
+check(clean, author, blocked=[], requested=False)
+# Legacy grouped assignments still have unit and increment even without a revision.
+del r["review_revision"], s["review_revision"]
+check(r, dict(s, unit="other"), blocked=["r"])
+check(r, s, blocked=[])
+PY
+# Exercise actual composition as well as replaying old logs.
+"$PY" - "$T" <<'PY' && ok "X503 rename, explicit trust, grouped scope and root paths" || bad "X503" "composed review coverage"
+import json, subprocess, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+graph = root / "docs/graph"
+plan = graph / "plans/claims/grill.md"
+plan.parent.mkdir()
+log = plan.with_name("spawns.jsonl")
+def run(*args, rc=0, part="Inspect the revision."):
+    p = subprocess.run(args, cwd=root, input=part, text=True, capture_output=True)
+    assert p.returncode == rc, (args, p.stdout, p.stderr)
+    return p
+brief = [sys.executable, graph / "brief.py", "--plan", plan]
+def issue(sid, role="reviewer", kind="first", ids="", *, task="Check", part="Inspect the revision."):
+    args = ["--unit", "u", "--increments", ids] if ids else []
+    if ids and role != "implementer":
+        args += ["--revision", "a"*40]
+    p = run(*brief, "--spawn-id", sid, "--task", task, "--part", "-", "--route", "r",
+            "--role", role, "--kind", kind, *args, part=part)
+    row = json.loads(log.read_bytes().splitlines()[-1])
+    assert row["spawn_id"] == sid
+    if role == "reviewer":
+        assert "SECURITY PASS REQUIRED" in p.stderr and row["effort"].startswith("high "), p.stderr
+        assert "BLOCK: " + sid in run(*brief, "--log", rc=1).stderr
+    return row
+# In a nested repository the source and destination both need its prefix.
+git = ["git", "-C", "app", "mv"]
+dest = "trusted/new -> session.py"
+run(*git, "trusted/session.py", dest)
+assert issue("move")["trust"] == ["app/" + dest, "app/trusted/session.py"]
+run(*git, dest, "trusted/session.py")
+log.unlink()
+assert issue("explicit", kind="first-trust")["security_path"]
+issue("cover", "security", "findings")
+run(*brief, "--log")
+assert issue("author", "implementer", "fix,trust", "08b")["security_path"]
+issue("group", ids="8b,9")
+issue("wrong", "security", "findings", "9")
+assert "BLOCK: group" in run(*brief, "--log", rc=1).stderr
+issue("right", "security", "findings", "8b")
+run(*brief, "--log")
+# A clean root target can come from the task, part or just the plan.
+node = graph / "nodes/crosscut.gate.md"
+node.write_text(node.read_text().replace('  - "app/trusted/**"', '  - "app/trusted/**"\n  - "retry.*"'))
+(root / "retry.py").write_text("retries = 1\n")
+for key in ("task", "part"):
+    assert issue(key, **{key: "Review `retry.py`."})["trust"] == ["retry.py"]
+log.unlink()
+plan.write_text("## 9. Plan\n" + "".join(f"""### Increment {n} — preserve values
+- Phase: GREEN
+- Files touched: `{name}`
+- Spec contracts: none
+- Tests to write (RED): none
+- Depends on: none
+- Effort: low
+""" for n, name in [(1, "retry.py"), (2, "export.py")]))
+issue("plan", ids="1,2")
+issue("pass", "security", "findings", "1")
+run(*brief, "--log")
+PY
+# X503: a later review of the same unit and increment replaces the earlier
+# request. It owes its own, so nothing is cleared by the review alone.
+"$PY" - "$T" <<'PY' && ok "X503 a later review supersedes the earlier request" || bad "X503" "superseded review"
+import json, subprocess, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+plan = root/"docs/graph/plans/supersede/grill.md"
+plan.parent.mkdir(parents=True)
+log = plan.with_name("spawns.jsonl")
+def check(*rows, blocked):
+    log.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    p = subprocess.run([sys.executable, "docs/graph/brief.py", "--plan", plan, "--log"],
+                       cwd=root, capture_output=True, text=True)
+    found = [l.split()[1] for l in p.stderr.splitlines() if l.startswith("BLOCK: ")]
+    assert (p.returncode, found) == (int(bool(blocked)), blocked), (rows, p.stdout, p.stderr)
+old = dict(role="reviewer", spawn_id="old", task="review", route="r", trust=["src/auth"],
+           unit="a", increments=[3], review_revision="a"*40)
+new = dict(old, spawn_id="new", kind="recheck", trust=[], review_revision="c"*40)
+sec = dict(new, role="security", spawn_id="sec")
+check(old, new, sec, blocked=[])
+check(old, new, blocked=["new"])               # the replacement still owes the pass
+check(old, sec, new, blocked=["new"])          # requested before the review it must follow
+check(old, new, dict(sec, review_revision="a"*40), blocked=["new"])
+# Only the increments the later review covers are replaced.
+wide = dict(old, increments=[3, 4])
+check(wide, new, sec, blocked=["old"])
+check(wide, new, sec, dict(sec, spawn_id="four", increments=[4], review_revision="a"*40), blocked=[])
+check(old, dict(new, unit="other"), sec, blocked=["old"])
+check(old, dict(new, increments=[4]), dict(sec, increments=[4]), blocked=["old"])
+# A repeated legacy review row is one request, not a later one.
+check(old, dict(sec, review_revision="a"*40), dict(old, at="2026-01-01T00:05:00+00:00"), blocked=[])
+PY
+
+# X492: an older brief.py logged a same-role recomposition again. Those rows
+# are one dispatch. Rows that differ are a collision until it is reconciled.
+"$PY" - "$T" <<'PY' && ok "X492 repeated legacy rows and reconciled collisions" || bad "X492" "reconciliation"
+import json, subprocess, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+plan = root/"docs/graph/plans/legacy/grill.md"
+plan.parent.mkdir(parents=True)
+log, tokens, settled = (plan.with_name(n + ".jsonl") for n in ("spawns", "tokens", "reconciled"))
+def call(*args, rc=0):
+    p = subprocess.run([sys.executable, "docs/graph/brief.py", "--plan", plan, *args],
+                       cwd=root, input="work", capture_output=True, text=True, timeout=30)
+    assert p.returncode == rc and "Traceback" not in p.stderr, (args, p.returncode, p.stdout, p.stderr)
+    return p
+def history(*records):
+    log.write_text("".join(json.dumps(x) + "\n" for x in records))
+one = dict(spawn_id="o.1", role="tester", task="t", route="r", at="2026-01-01T00:00:00+00:00")
+again = dict(one, at="2026-01-01T00:05:00+00:00", notice="batch notice")
+history(one, again)
+p = call("--log")
+assert "- Spawns: 1 " in p.stdout and "ambiguous" not in p.stdout + p.stderr, p
+call("--tokens", "o.1", "--usage", "-", rc=2)   # "work" is not a usage object
+call("--reconcile", "o.1", "--evidence", "handback 7", rc=2)   # nothing to reconcile
+assert not settled.exists()
+# A different task under the same ID stays blocked until someone says what happened.
+history(one, dict(one, task="other"))
+before = log.read_bytes()
+p = call("--log", rc=1)
+assert "BLOCK: ambiguous spawn_id o.1" in p.stderr and "--reconcile o.1" in p.stderr, p
+call("--reconcile", "o.1", "--evidence", " ", rc=2)
+call("--reconcile", "absent", "--evidence", "handback 7", rc=2)
+call("--reconcile", "o.1", "--evidence", "handback 7")
+p = call("--log")
+assert "handback 7" in p.stdout and "- Spawns: 0 " in p.stdout and log.read_bytes() == before, p
+# Another occurrence is a new collision.
+history(one, dict(one, task="other"), dict(one, task="third"))
+call("--log", rc=1)
+# A reconciled collision supplies no security request and no review.
+r = dict(one, spawn_id="rev", role="reviewer", trust=["auth"])
+s = dict(one, spawn_id="sec", role="security", trust=[])
+history(r, s, dict(s, task="other"))
+call("--reconcile", "sec", "--evidence", "handback 8")
+p = call("--log", rc=1)
+assert "BLOCK: rev reviewed" in p.stderr and "BLOCK: ambiguous" not in p.stderr, p
+# A reconciled direct collision can then be reviewed, both files together.
+d = dict(spawn_id="direct.1", role="session", route="r", file="x", task="edit x", direct=True, named_review=True)
+history(d, dict(d, file="y", task="edit y"))
+review = ["--role", "reviewer", "--spawn-id", "cover", "--task", "review", "--route", "r",
+          "--part", "-", "--reviews-direct", "direct.1"]
+call(*review, rc=2)
+call("--reconcile", "direct.1", "--evidence", "handback 9")
+p = call("--log", rc=1)
+assert "BLOCK: direct.1 is a direct edit" in p.stderr, p
+out = call(*review).stdout
+assert "direct.1: x" in out and "direct.1: y" in out, out
+call("--log")
+PY
+
 # X957 TRUST_REVIEW_KEEPS_ITS_DEFINITION_CLASS: a recheck whose kind row names a
 # cheaper class keeps the reviewer's own class over a trust path, and takes the
 # row's class off it
@@ -341,6 +552,130 @@ grep -q 'o.9.tester.62 (several transcripts)' <<<"$out" && grep -q 'o.9.tester.6
 out2="$(tok --tokens-all tr 2>&1)"; grep -q '^tokens: recorded 0 of ' <<<"$out2" && grep -q '^tokens: recorded 1 of ' <<<"$out" || x951=1
 [[ $x951 == 0 ]] && ok "X951 TOKEN_LEDGER_RECORDS_A_UNIT_IN_ONE_CALL: one call records every spawn a transcript names once; the others are named, never estimated" \
   || bad "X951 TOKEN_LEDGER_RECORDS_A_UNIT_IN_ONE_CALL" "$out / $out2"
+# X506/X951/X954/X959: sum only final, complete fields. A missing count,
+# a reported zero and a missing worker row have different meanings.
+"$PY" - "$T" <<'PY' && ok "X506 transcript completeness, attribution and per-increment usage" || bad "X506" "usage accounting"
+import json, subprocess, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+plan = root/"docs/graph/plans/usage/grill.md"
+tr = plan.parent/"tr"
+tr.mkdir(parents=True)
+tokens = plan.with_name("tokens.jsonl")
+def write(path, *rows):
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+def call(*args, rc=0, data=""):
+    p = subprocess.run([sys.executable, "docs/graph/brief.py", "--plan", plan, *args],
+                       cwd=root, input=data, text=True, capture_output=True, timeout=30)
+    assert p.returncode == rc and "Traceback" not in p.stderr, p
+    if rc:
+        assert not p.stdout and len(p.stderr.splitlines()) == 1, p
+    return p.stdout
+def header(sid):
+    return dict(type="user", message=dict(content=f"You are `tester`, a CYPRESS specialist. spawn_id: {sid}\r\ngo"))
+def msg(mid, **usage):
+    return dict(type="assistant", message=dict(id=mid, model="m", usage=usage))
+a = dict(spawn_id="a", role="tester", unit="u", increments=["1b"], kind="red-trust,amend", at="2026-01-01T10:00:00Z")
+write(plan.with_name("spawns.jsonl"), a, dict(a, spawn_id="b", kind="red", at="2026-01-01T10:02:00Z"))
+write(tr/"a.jsonl", header("a"), msg("x", input_tokens=8, output_tokens=99),
+      msg("y", output_tokens=4, cache_read_input_tokens=0),
+      dict(msg("x", input_tokens=3, output_tokens=5, cache_read_input_tokens=0,
+               cache_creation=dict(ephemeral_5m_input_tokens=9)), text="one\u2028line"))
+write(tr/"b.jsonl", header("b"), msg("z", input_tokens=-7), msg("w", input_tokens=8))
+call("--tokens", "b", "--transcript", tr/"a.jsonl", rc=2)
+call("--tokens", "b", "--transcript", tr/"b.jsonl", rc=2)
+call("--tokens", "b", "--usage", "-", data='{"seconds":-1}', rc=2)
+call("--tokens", "b", "--usage", "-", data=json.dumps(dict(source="two\nlines")), rc=2)
+assert not tokens.exists()
+out = call("--tokens-all", tr)
+assert "recorded 1 of 2" in out and "b (" in out, out
+row = json.loads(tokens.read_text())
+assert row["spawn_id"] == "a" and row["input"] == row["cache_write_5m"] == "not recorded", row
+assert row["output"] == 9 and row["cache_read"] == 0, row
+out = call("--log", "--per-increment")
+assert "- Tokens: input not recorded" in out and "output 9 — 1 of 2" in out, out
+assert "rework 1; input unavailable, cache write unavailable, cache read 0 (partial:" in out, out
+assert "output 9 (partial:" in out and "last recorded worker end" not in out, out
+# An anonymous record has no host ID to collide with. A stream whose
+# last record lacks usage cannot donate its provisional output.
+write(tr/"b.jsonl", header("b"), msg(None, input_tokens=4), msg("line0", input_tokens=3))
+call("--tokens", "b", "--transcript", tr/"b.jsonl")
+assert json.loads(tokens.read_text().splitlines()[-1])["input"] == 7
+tokens.unlink()
+write(tr/"b.jsonl", header("b"), msg("x", output_tokens=12), dict(type="assistant", message=dict(id="x")))
+call("--tokens", "b", "--transcript", tr/"b.jsonl")
+assert json.loads(tokens.read_text())["output"] == "not recorded"
+# Disjoint fields are partial usage even when no field can be summed.
+# A bare date supplies no start time, and host noise supplies no end.
+write(tr/"a.jsonl", dict(header("a"), timestamp="2026-01-01"),
+      dict(msg("x", input_tokens=1), timestamp="2026-01-01T10:00:00Z"), msg("y", output_tokens=3),
+      dict(type="assistant", message=dict(model="<synthetic>", usage={}), timestamp="2026-01-01T11:00:00Z"))
+assert "recorded 1 of 1" in call("--tokens-all", tr)
+row = json.loads(tokens.read_text().splitlines()[-1])
+assert row["input"] == row["output"] == "not recorded" and "seconds" not in row, row
+write(tokens, dict(spawn_id="a", input=-5, seconds=True), dict(spawn_id="b", input=6, seconds=-2))
+out = call("--log", "--per-increment")
+assert "- Tokens: input not recorded" in out and "input 6 (partial:" in out and "- Worker time" not in out, out
+
+def fresh(name, ids="ab"):
+    plan = root/"docs/graph/plans/usage"/name/"grill.md"
+    tr = plan.parent/"tr"
+    tr.mkdir(parents=True)
+    write(plan.with_name("spawns.jsonl"), *(dict(a, spawn_id=s) for s in ids))
+    return plan, tr, plan.with_name("tokens.jsonl")
+
+# A known model cannot take credit for an unidentified message's work.
+# A missing model in a superseded record does not taint the final one.
+plan, tr, tokens = fresh("models")
+unknown = dict(type="assistant", message=dict(id="y", usage=dict(input_tokens=11)))
+write(tr/"a.jsonl", header("a"), msg("x", input_tokens=2), unknown)
+write(tr/"b.jsonl", header("b"), unknown, msg("y", input_tokens=0),
+      dict(type="assistant", message=dict(id="z", model="n", usage=dict(input_tokens=4))))
+call("--tokens", "a", "--transcript", tr/"a.jsonl")
+call("--tokens-all", tr)
+first, second = map(json.loads, tokens.read_text().splitlines())
+assert first["model"] == "not recorded" and first["input"] == 13, first
+assert second["model"] == "m, n" and second["input"] == 4, second
+
+# Identical local message IDs and counts are not evidence of replay. A shared
+# host event is, even in an earlier stream record or an already recorded file.
+plan, tr, tokens = fresh("overlap", "abcd")
+shared = dict(msg("x", input_tokens=12), uuid="same")
+write(tr/"a.jsonl", header("a"), shared, dict(msg("x", input_tokens=14), uuid="final"))
+write(tr/"b.jsonl", header("b"), shared)
+write(tr/"c.jsonl", header("c"), dict(shared, uuid="other", requestId="req"))
+out = call("--tokens-all", tr)
+assert "recorded 1 of 4" in out and "a (shared" in out and "b (shared" in out, out
+saved = tokens.read_bytes()
+assert json.loads(saved)["spawn_id"] == "c", saved
+write(tr/"d.jsonl", header("d"), dict(shared, uuid="different", requestId="req"))
+out = call("--tokens-all", tr)
+assert "d (shared" in out and tokens.read_bytes() == saved, out
+write(tr/"d.jsonl", header("d"), dict(msg("other", input_tokens=12), requestId="req"))
+out = call("--tokens-all", tr)
+assert "recorded 1 of 3" in out and json.loads(tokens.read_text().splitlines()[-1])["spawn_id"] == "d", out
+
+# Validate cache parts at their source. A second message can hide an
+# impossible split in the sum. A missing bucket is not an implicit zero.
+plan, tr, tokens = fresh("cache")
+bad = msg("x", cache_creation_input_tokens=7,
+          cache_creation=dict(ephemeral_5m_input_tokens=4, ephemeral_1h_input_tokens=5))
+good = msg("x", cache_creation_input_tokens=10, cache_creation=dict(ephemeral_1h_input_tokens=3))
+write(tr/"a.jsonl", header("a"), bad, msg("y", cache_creation_input_tokens=10))
+write(tr/"b.jsonl", header("b"), bad, good)
+call("--tokens", "a", "--usage", "-", data='{"cache_write":0,"cache_write_5m":1}', rc=2)
+call("--tokens", "a", "--transcript", tr/"a.jsonl", rc=2)
+assert not tokens.exists()
+out = call("--tokens-all", tr)
+row = json.loads(tokens.read_text())
+assert "a (" in out and row["spawn_id"] == "b" and row["cache_write"] == 10, out
+assert row["cache_write_1h"] == 3 and row["cache_write_5m"] == "not recorded", row
+write(tokens, dict(spawn_id="a", input=6, cache_write=1, cache_write_1h=2),
+      dict(spawn_id="b", input=3, cache_write=8, cache_write_1h=5))
+out = call("--log", "--per-increment")
+assert "input 9, cache write not recorded (5m not recorded, 1h not recorded)" in out, out
+assert "input 9, cache write 8 (partial:" in out, out
+PY
 # X952 BRIEF_RECORDS_DIRECT_EXECUTION_AS_THE_SESSION: a unit the session
 # executed itself is logged under role `session` with its file, printed as
 # produced_by: session and counted apart from every spawn; a file on a trust path
@@ -378,6 +713,191 @@ rm -f "$T/docs/graph/nodes/crosscut.gate.md"
 [[ $x952 == 0 ]] && ok "X952 BRIEF_RECORDS_DIRECT_EXECUTION_AS_THE_SESSION: in-session work is logged under role session with its file and not counted as a spawn; a trust-path file is refused; --log blocks until a reviewer follows" \
   || bad "X952 BRIEF_RECORDS_DIRECT_EXECUTION_AS_THE_SESSION" "$out / $(cat "$T/err952")"
 
+# X492 SPAWN_LOG_RECORDS_THE_ATTRIBUTION: a lost race or retry must
+# neither reissue work nor reassign another worker's usage or review.
+"$PY" - "$T" <<'PY' && ok "X492 concurrent mints, retries and ambiguous history" || bad "X492" "spawn identity"
+from concurrent.futures import ThreadPoolExecutor
+import json, subprocess, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+plan = root/"docs/graph/plans/identity/grill.md"
+plan.parent.mkdir(parents=True)
+log, tokens = (plan.with_name(name + ".jsonl") for name in ("spawns", "tokens"))
+def call(*args, part="work"):
+    p = subprocess.run([sys.executable, "docs/graph/brief.py", "--plan", plan, *args],
+                       cwd=root, input=part, capture_output=True, text=True, timeout=30)
+    assert "Traceback" not in p.stderr, p.stderr
+    return p
+def rows():
+    return [json.loads(line) for line in log.read_bytes().splitlines()]
+brief = ["--role", "reviewer", "--task", "review", "--route", "r", "--part", "-",
+         "--unit", "u", "--increments", "1", "--revision", "a"*40]
+direct = ["--direct", "edit", "--file", "doc.md", "--why", "one file", "--owner-order", "do this"]
+mint = [*brief, "--spawn-id", "one"]
+# A competing mint, even with identical arguments, must lose. A retry is
+# explicit and only recovers the original output at its original position.
+with ThreadPoolExecutor(5) as pool:
+    race = list(pool.map(lambda args: call(*args), [mint, mint, direct, direct, direct]))
+assert sorted(p.returncode for p in race[:2]) == [0, 2] and all(p.returncode == 0 for p in race[2:]), race
+assert {r["spawn_id"] for r in rows()} == {"one", "direct.1", "direct.2", "direct.3"} and len(rows()) == 4
+before = log.read_bytes()
+p = call(*mint, "--retry")
+assert p.returncode == 0 and p.stdout == next(x.stdout for x in race[:2] if not x.returncode), p
+for args in [["--unit", "v"], ["--increments", "2"], ["--revision", "b"*40], ["--route", "alt"],
+             ["--task", "continuation: follow up"], ["--reviews-direct", "direct.1"], ["--emulated", "why"]]:
+    p = call(*mint, "--retry", *args)
+    assert p.returncode == 2 and not p.stdout, p
+assert call(*mint, "--retry", part="different").returncode == 2
+assert call(*mint, "--retry", "--spawn-id", "absent").returncode == 2
+assert call(*mint, "--task", "continuation: next").returncode == 2
+for sid in ["", " one ", "impl.`data`", "direct.1", "direct.4"]:
+    assert call(*brief, "--spawn-id", sid).returncode == 2, sid
+assert call(*brief, "--spawn-id", "out", "--out", log).returncode == 2
+assert call(*brief, "--spawn-id", "out", "--out", plan.parent).returncode == 2
+assert log.read_bytes() == before
+# Preserve a final valid record missing its newline. Refuse to append
+# through a torn write and keep both the earlier and later records visible.
+log.write_bytes(before.rstrip(b"\n") + b'\n{"spawn_id":"direct.8","role":"tester","route":"old"}')
+assert call(*direct).returncode == 0 and rows()[-1]["spawn_id"] == "direct.9" and len(rows()) == 6
+broken = log.read_bytes() + b'{"spawn_id":"torn"'
+log.write_bytes(broken)
+assert call(*direct).returncode == call(*brief, "--spawn-id", "torn").returncode == 2
+assert log.read_bytes() == broken
+log.write_bytes(broken + b'\n{"spawn_id":"tail","role":"tester","route":"old"}\n')
+p = call("--log")
+assert p.returncode == 1 and "line 7" in p.stderr and "- tail " in p.stdout and "- one " in p.stdout, p
+
+# Colliding IDs with differing rows: neither a security request nor a
+# reviewer under one can satisfy an obligation.
+r = dict(role="reviewer", spawn_id="review", task="first", route="r", unit="u", increments=[2],
+         trust=["auth"], reviews_direct=["direct.1"])
+s = dict(r, role="security", spawn_id="s", trust=[], reviews_direct=[])
+d = dict(spawn_id="direct.1", role="session", route="r", file="x", task="edit", direct=True, named_review=True)
+other = dict(spawn_id="ok", role="tester", route="r")
+def history(*records):
+    log.write_text("".join(json.dumps(x) + "\n" for x in records))
+history(r, s, dict(s, task="other"))
+p = call("--log")
+assert p.returncode == 1 and "BLOCK: review reviewed" in p.stderr and p.stdout.count("- s ") == 2, p
+history(d, r, dict(r, task="second"), s, other)
+before = log.read_bytes()
+assert call("--tokens", "review", "--usage", "-", part="{}").returncode == 2
+assert call("--tokens", "direct.1", "--usage", "-", part="{}").returncode == 2
+assert not tokens.exists()
+tr = plan.parent/"tr"
+tr.mkdir()
+for name, role in [("review", "reviewer"), ("ok", "tester")]:
+    (tr/(name + ".jsonl")).write_text(json.dumps(dict(type="user", message=dict(
+        content=f"You are `{role}`, a CYPRESS specialist. spawn_id: {name}"))) +
+        '\n{"type":"assistant","message":{"usage":{"input_tokens":11}}}\n')
+# Neither a copied header in a task part nor the wrong role can transfer usage.
+assert call("--tokens", "ok", "--transcript", tr/"review.jsonl").returncode == 2
+(tr/"copy.jsonl").write_text(json.dumps(dict(type="user", message=dict(content=
+    "You are `reviewer`, a CYPRESS specialist. spawn_id: review\n"
+    "You are `tester`, a CYPRESS specialist. spawn_id: ok"))))
+with ThreadPoolExecutor(2) as pool:
+    results = list(pool.map(lambda _: call("--tokens-all", tr), range(2)))
+assert all(p.returncode == 0 and "review" in p.stdout and "ambiguous" in p.stdout for p in results), results
+assert [json.loads(x)["spawn_id"] for x in tokens.read_text().splitlines()] == ["ok"]
+with tokens.open("a") as f:
+    f.write('{"spawn_id":"review","input":999,"seconds":999}\n')
+p = call("--log", "--per-increment")
+assert p.returncode == 1 and "BLOCK: direct.1" in p.stderr and p.stdout.count("- review ") == 2, p
+assert all(x in p.stdout for x in ["first", "second", "ambiguous", "input 11", "- Spawns: 2 "]) and "999" not in p.stdout, p
+assert log.read_bytes() == before
+with tokens.open("a") as f:
+    f.write('{"spawn_id":"ok","input":999}\n')
+p = call("--log", "--per-increment")
+assert p.returncode == 1 and "tokens.jsonl" in p.stderr and "999" not in p.stdout and "input 11" not in p.stdout, p
+history(d, dict(d, file="y"))
+assert call(*brief, "--spawn-id", "fresh", "--reviews-direct", "direct.1").returncode == 2
+PY
+# X492: replay a checked assignment without issuing a new grant or changing
+# another writer's lane. Use a real baseline in a disposable installed copy.
+"$PY" - "$T2" <<'PY' && ok "X492 governed first-case and grouped retries" || bad "X492" "governed retry"
+import json, re, shutil, subprocess, sys, tempfile
+from pathlib import Path
+
+def run(*args, rc=0, part="PRIVATE-TASK-PART"):
+    p = subprocess.run(args, cwd=root, input=part, text=True, capture_output=True, timeout=30)
+    assert p.returncode == rc and "Traceback" not in p.stderr, (args, p.returncode, p.stderr)
+    if rc:
+        assert not p.stdout
+    return p.stdout
+
+def cycle(*args):
+    return run(sys.executable, "-IB", "docs/graph/cycle.py", *args, "--unit", "u")
+
+with tempfile.TemporaryDirectory() as work:
+    root = Path(work) / "fixture"
+    shutil.copytree(sys.argv[1], root, symlinks=True)
+    plans = root / "docs/graph/plans"
+    log = plans / "spawns.jsonl"
+    sheet = plans / "u/build/increment-1.md"
+    sheet.parent.mkdir(parents=True)
+    sheet.write_text("".join(f"## {title}\n- n/a — no shared implementation detail\n"
+                             for title in ("Interfaces", "Shared values", "Decisions"))
+                     + "## Acceptance\n- An explicit zero disables retries\n- Reject a negative retry count\n")
+    (root / "src").mkdir(exist_ok=True)
+    plan = "## 0. Metadata\n- Design readiness: from 1\n- Build sheets: from 1\n## 9. Plan\n"
+    for n in ("1", "2b", "3"):
+        (root / f"src/i{n}.py").write_text("value = 0\n")
+        risk = "consequential" if n == "1" else "routine"
+        plan += f"""### Increment {n} — preserve values
+- Phase: GREEN
+- Design: {risk} — follow the existing rule
+- Files touched: src/i{n}.py
+- Spec contracts: none
+- Tests to write (RED): none — covered
+- Gate: `python3 -V` non-test
+- Depends on: none
+- Effort: low
+"""
+    (plans / "grill.md").write_text(plan)
+    run("git", "init", "-q")
+    run("git", "add", "src")
+    run("git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base")
+    cycle("record-design", "1", "--evidence", "settled", "--challenge", "checked")
+    args = [sys.executable, "-IB", "docs/graph/brief.py", "--task", "work", "--route", "r",
+            "--role", "implementer", "--kind", "increment", "--label", "low", "--unit", "u", "--part", "-"]
+    dest = plans / "u/briefs/group.md"
+    group = [*args, "--spawn-id", "group", "--increments", "2b,3", "--out", str(dest)]
+    cue = [*args, "--spawn-id", "cue", "--increments", "1", "--first-case", "1"]
+    pointer = run(*group)
+    batch = dest.read_bytes()
+    assert b"precheck 2b,3" in batch
+    first = run(*cue)
+    assert "Acceptance item 1" in first
+    before = log.read_bytes()
+    assert len(before.splitlines()) == 2 and b"PRIVATE-TASK-PART" not in before
+    assert run(*cue, "--retry") == first
+    dest.unlink()
+    assert run(*group, "--retry") == pointer and dest.read_bytes() == batch
+    dest.write_text("later edits")
+    run(*group, "--retry", rc=2)
+    assert dest.read_text() == "later edits"
+    dest.write_bytes(batch)
+    run(*cue, "--retry", "--first-case", "2", rc=2)
+    run(*group, "--retry", "--increments", "3,2b", rc=2)
+    run(*group, "--retry", part="different", rc=2)
+    run(*cue, "--spawn-id", "another", rc=2)
+    approved = sheet.read_bytes()
+    sheet.write_bytes(approved + b"- Report errors to the caller\n")
+    run(*cue, "--retry", rc=2)
+    sheet.write_bytes(approved)
+    assert log.read_bytes() == before
+    # The original lane baseline is part of the proof even if the body matches.
+    rows = list(map(json.loads, before.splitlines()))
+    rows[0]["base_dirty"].append("different.py")
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    run(*group, "--retry", rc=2)
+    log.write_bytes(before)
+    key = re.search(r"increment 1 row 2 assignment (\w+)", cycle("lanes"))[1]
+    cycle("close-lane", "1", "--assignment", key, "--outcome", "returned", "--evidence", "handback")
+    run(*cue, "--retry", rc=2)
+    assert run(*group, "--retry") == pointer and dest.read_bytes() == batch
+    assert log.read_bytes() == before
+PY
 # X953 BRIEF_BINDS_A_PRECOMPUTED_ROUTE: a brief carries the router's result once,
 # bound by a fingerprint to the task line, the role and the graph; --route-check
 # says ok for the same task, role and graph and names stale or mismatch otherwise
@@ -419,6 +939,43 @@ assert invoke(*args[1:]).stdout.strip() == "route ok"
 with (root/"docs/graph/protocols/test-first.md").open("a") as f:
     f.write("\nChange after composition.\n")
 assert invoke(*args[1:]).stdout.startswith("route stale: the graph changed")
+PY
+"$PY" - "$T" <<'PY' || x953=1
+# X953. Reject another task's output and a graph edited while the router ran.
+import hashlib, json, pathlib, runpy, subprocess, sys
+from unittest.mock import patch
+graph = pathlib.Path(sys.argv[1]).resolve() / "docs/graph"
+precompute = runpy.run_path(str(graph / "brief.py"))["precompute_route"]
+task = "check the retry limit"
+plan = dict(schema="cypress.plan/1", task_sha256=hashlib.sha256(task.encode()).hexdigest(),
+            plant=None, notices=[], est_tokens=100, load=[dict(id="protocol.test-first")], skip=[])
+def route(edit=None, **changes):
+    def respond(*args, **kwargs):
+        if edit:
+            edit()
+        return subprocess.CompletedProcess(args, 0, json.dumps(plan | changes))
+    with patch.object(subprocess, "run", side_effect=respond) as run:
+        result = precompute(task, "tester")
+        run.assert_called_once()
+        return result
+
+current, warn = route()
+assert current and warn
+assert route(notices=[{"code": "truncated"}]) == (None, True)
+changed = graph / "protocols/test-first.md"
+body = changed.read_bytes()
+try:
+    raced = route(lambda: changed.write_bytes(body + b"\nNew ruling\n"))
+finally:
+    changed.write_bytes(body)
+bad = {"graph edited during routing": raced,
+       "different task": route(task_sha256="b" * 64), "unknown schema": route(schema="other"),
+       "missing notice state": route(notices=None), "non-list load": route(load={}),
+       "invalid node id": route(load=[{"id": ""}])}
+assert not (accepted := [k for k, (r, _) in bad.items() if r is not None]), accepted
+with patch.object(pathlib.Path, "stat", autospec=True, side_effect=PermissionError):
+    assert precompute(task, "tester")[0] is None
+
 PY
 [[ $x953 == 0 ]] && ok "X953 BRIEF_BINDS_A_PRECOMPUTED_ROUTE: the brief carries one fingerprinted route; a changed task line, role or graph is named and sends the worker back to its own route" \
   || bad "X953 BRIEF_BINDS_A_PRECOMPUTED_ROUTE" "$fp"
@@ -526,7 +1083,7 @@ t = t.replace("### Increment 8 ", """### Increment 7b2 — check the guide
 ### Increment 8 """)
 open(sys.argv[2], "w").write(t)
 PY
-ev() { (cd "$T" && "$PY" docs/graph/brief.py --role "$1" --spawn-id "e7.$1.$2" --task t --route r --effort "low (x)" \
+ev() { (cd "$T" && "$PY" docs/graph/brief.py --role "$1" --spawn-id "e7.$1.${2//,/.}" --task t --route r --effort "low (x)" \
      --part part.txt --plan "$d/grill.md" --unit u --increments "$2" 2>/dev/null); }
 got="$(ev implementer 3)"
 [[ "$(sed -n '/^## Handback/,$p' <<<"$got" | grep -c '^## Evidence this hand-back owes')" == 1 ]] \
@@ -615,6 +1172,11 @@ for role, kind in sorted(rows):
                         "--spawn-id", f"o.c.{role}.{kind}", "--task", "t", "--route", "r", "--part", "part.txt"],
                        cwd=root, capture_output=True, text=True)
     out = r.stdout + r.stderr + ("" if r.returncode == 0 else f"exit {r.returncode}\n")
+    if (role, kind) == ("reviewer", "first-trust"):
+        # Check the added warning exactly and retain the original digest for all remaining bytes.
+        warning = "brief: SECURITY PASS REQUIRED after this review: --kind first-trust\n"
+        assert r.stderr.startswith(warning), r.stderr
+        out = r.stdout + r.stderr[len(warning):] + ("" if r.returncode == 0 else f"exit {r.returncode}\n")
     got.append(f"{hashlib.sha256(out.encode()).hexdigest()}  {role} {kind}")
 exp = open(want).read().split("\n")[:-1]
 diff = sorted(set(got) ^ set(exp))
@@ -938,7 +1500,7 @@ b9 --role implementer --spawn-id g9.i.3 --increments 3 --unit u >/dev/null || x9
 printf '{"spawn_id": "g9.i.3", "model": "m", "input": 10, "cache_write": 20, "cache_write_5m": 20, "cache_write_1h": 0, "cache_read": 30, "output": 5, "source": "x"}\n' > "$G9/tokens.jsonl"
 pi="$(cd "$T" && "$PY" docs/graph/brief.py --log --per-increment --plan "$G9/grill.md" 2>/dev/null || true)"
 grep -qx -- '- u 3: 1 spawn(s) (implementer×1), rework 0; input 10, cache write 20, cache read 30, output 5' <<<"$pi" || x959=1
-grep -q '^- no increment named: 2 spawn(s)' <<<"$pi" || x959=1
+grep -q '^- no increment named: 2 spawn(s) .*rework 1;' <<<"$pi" || x959=1
 b9 --role implementer --spawn-id g9.i.4 --increments 4 --unit u >/dev/null || x959=1                  # no ledger row: unavailable, not zero
 pi="$(cd "$T" && "$PY" docs/graph/brief.py --log --per-increment --plan "$G9/grill.md" 2>/dev/null || true)"
 grep -q -- '^- u 4: .*input unavailable, cache write unavailable.*1 of 1 spawn(s) with no ledger row' <<<"$pi" || x959=1
@@ -1023,7 +1585,7 @@ assert any("--plan 'docs/graph/plans/team one/order.md'" in l for l in c.next_ac
 brief = cycle.HERE / "brief.py"
 ids = ["2b3", "2", "1", "3"]
 def writer(nums):
-    p = run([sys.executable, str(brief), "--role", "implementer", "--spawn-id", "maps", "--task", "t",
+    p = run([sys.executable, str(brief), "--role", "implementer", "--spawn-id", "maps." + nums.replace(",", "."), "--task", "t",
              "--route", "r", "--part", "part.txt", "--plan", str(plan), "--unit", "u", "--increments", nums],
             cwd=root, capture_output=True, text=True, check=True)
     return p.stdout.split("## Build sheet", 1)[1]

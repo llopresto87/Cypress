@@ -24,8 +24,10 @@ against its own block. A template line whose value starts `<optional` may be
 absent; present, it is judged like any line, and a `Tokens` value must read
 `input N, cache write N (5m N, 1h N), cache read N, output N — K of M spawns
 recorded` (each N a whole number or `not recorded`) or `not recorded: <reason>`.
-A line whose value starts `<optional count` holds whole numbers; absent,
-the query reads it `not recorded`. Stdlib only, config-free, writes nothing.
+K cannot exceed M. Known 5m and 1h writes together cannot exceed a reported
+cache-write total. A line whose value starts `<optional count` holds whole
+numbers. If absent, the query reads it `not recorded`. Stdlib only,
+config-free, writes nothing.
 
 Exit codes: 0 pass (query: always, on content); 1 lint findings;
 2 usage error, `--entry` naming a line that is not a delivery heading,
@@ -54,13 +56,27 @@ SLOT_RE = re.compile(r"^<[^<>]*>")
 TIER_VALUE_RE = re.compile(r"^(?:tier\s+)?(T[0-3])(?![0-9])", re.IGNORECASE)
 NUM = r"(?:\d+|not recorded)"
 TOKENS_RE = re.compile(
-    rf"^input {NUM}, cache write {NUM} \(5m {NUM}, 1h {NUM}\), cache read {NUM}, "
-    rf"output {NUM} — \d+ of \d+ spawns? recorded$")
+    rf"^input {NUM}, cache write (?P<write>{NUM}) \(5m (?P<short>{NUM}), 1h (?P<long>{NUM})\), "
+    rf"cache read {NUM}, output {NUM} — (?P<held>\d+) of (?P<workers>\d+) spawns? recorded$")
 TOKENS_SHAPE = ("input N, cache write N (5m N, 1h N), cache read N, output N — "
                 "K of M spawns recorded")
 COUNT_RE = re.compile(r"^(?:[A-Za-z][A-Za-z ]* )?\d+(?:, [A-Za-z][A-Za-z ]* \d+)*$")
 COUNTS = set()   # labels whose template value starts `<optional count`, filled by parse_deliver
 EMPTY_WORDS = {"tbd", "todo", "?", "...", "…", "-", "–", "—"}
+
+
+def readable_tokens(value):
+    match = TOKENS_RE.fullmatch(value)
+    if not match:
+        return False
+    try:
+        if int(match["held"]) > int(match["workers"]):
+            return False
+        # A missing bucket does not remove the lower bound set by the other.
+        known = sum(int(v) for v in match.group("short", "long") if v != "not recorded")
+        return match["write"] == "not recorded" or known <= int(match["write"])
+    except ValueError:  # an overlong decimal is not a usable count
+        return False
 
 
 def split_lines(text):
@@ -262,11 +278,12 @@ def judge(entry, lines, mask, labels, optional=frozenset()):
                                  f"{label}: `not recorded` needs a reason: "
                                  "`not recorded: <reason>`"))
             elif norm(label) == "tokens" and not got[2].casefold().startswith("not recorded") \
-                    and not TOKENS_RE.match(got[2]):
+                    and not readable_tokens(got[2]):
                 findings.append(("METRICS_TOKENS_UNREADABLE", got[0] + 1,
                                  f"{label}: `{got[2]}` is not `{TOKENS_SHAPE}` "
                                  "(each N a whole number or `not recorded`, as the token "
-                                 "ledger holds it), nor `not recorded: <reason>`"))
+                                 "ledger holds it, K cannot exceed M and known 5m and 1h writes "
+                                 "cannot exceed total cache writes), nor `not recorded: <reason>`"))
             elif norm(label) in COUNTS and not got[2].casefold().startswith("not recorded") \
                     and not COUNT_RE.match(got[2]):
                 findings.append(("METRICS_COUNT_UNREADABLE", got[0] + 1,

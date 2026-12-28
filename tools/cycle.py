@@ -26,6 +26,10 @@ the record only carries what they decided.
 
 Usage:
   python3 docs/graph/cycle.py --unit UNIT [--plan P] [--next] [--accepted]
+  python3 docs/graph/cycle.py lanes --unit UNIT
+  python3 docs/graph/cycle.py close-lane N --unit UNIT --assignment HASH --outcome returned|cancelled|superseded --evidence REF
+  python3 docs/graph/cycle.py start-spec SPEC-NNNN --unit UNIT --approval REF --gate COMMAND [--exclude N=REASON]...
+  python3 docs/graph/cycle.py complete-spec SPEC-NNNN --unit UNIT --gate COMMAND [--row-gate COMMAND ...] [--timeout S]
   python3 docs/graph/cycle.py gate|precheck N --unit UNIT [--timeout S] [--rerun] [--by ROLE] [--not-by ROLE]...
   python3 docs/graph/cycle.py precheck N,M --unit UNIT --spawn ID --by implementer [--plan P]
   python3 docs/graph/cycle.py evidence record|check --unit UNIT --command CMD --input PATH... [--env E]
@@ -62,7 +66,17 @@ matches its hash (the GREEN is re-briefed from the recorded RED); 2 with one
 stderr line `cycle: <file>[:<line>]: <reason>` on malformed input or a
 refused write, and no report.
 
-`gate N` and `precheck N` check the associated live RED files before running
+`--accepted` checks landed, governed GREENs only, even when that set is empty.
+Freeze one approved, governed spec in a fresh unit with `start-spec` before
+dispatch. `complete-spec` rechecks that scope, current reviews and recorded
+RED inputs around the explicit integration command. Supply a distinct
+authorized `--row-gate COMMAND` for each GREEN command without current
+complete proof, unless it is the integration command. Exit 1 for an outstanding
+obligation or a non-passing test, 2 for invalid or changed scope. Follow-up
+and owner sign-offs stay separate. `lanes` lists individual reservations.
+Only close one after confirming the writer stopped. No closure claims work.
+
+`gate N` and `precheck N` check the associated recorded RED files before running
 or reusing evidence and again before handback. They run through that ledger: a recorded pass for the same command, tree, authored sheet and
 environment also needs recorded execution proof for a behavioral gate. An interpreted run is recorded (a timeout, an interruption or an uninterpretable
 result never is), and a run that cannot show a test executed has not passed; a non-test gate says
@@ -70,9 +84,10 @@ result never is), and a run that cannot show a test executed has not passed; a n
 composed into the row's own, the dirty-before and another lane's, says when git cannot
 attribute them, and weighs the row's tests against its code. `test-size` weighs the whole project's. `--accepted` makes the report exit 1 while a landed governed GREEN has no current accepted outcome.
 
-`record-red`, `record-tip`, `record-design` and `record-review` are the only
-writes, each atomic (a temporary file and a rename). The record's line format
-has one home, `delegation.green-self-test` in method/delegation-cycle-economy.md.
+`record-red`, `record-tip`, `record-design` and `record-review` update the
+batch record atomically. Its line format lives in `delegation.green-self-test`
+in method/delegation-cycle-economy.md. Scope, lane closures, execution logs
+and verification evidence are separate from that record.
 A plan whose §0 carries `Design readiness: from N` governs its RED and GREEN
 increments from N (`specify.implementation-readiness`). A routine design line
 suffices until a causal hold needs an explicit resolution. A row's optional `Visual design:` line
@@ -84,20 +99,24 @@ the design was reconciled; the tool does not judge whether it is right.
 """
 
 import argparse
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import importlib.util
 import json
 import os
 import re
+import runpy
 import shlex
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 KINDS = ("red", "test", "wrong", "ruled", "expected-red", "not-run", "fail",
-         "design", "challenge", "resolution", "resolved", "review")
+         "design", "challenge", "resolution", "resolved", "review", "review-input")
 HEADER = "# batch record (delegation.green-self-test): written by cycle.py record-red and record-tip"
 DESIGN_RE = re.compile(r"^\s*-\s*Design readiness:\s*(.*?)\s*$", re.M)
 SHEET_RE = re.compile(r"^\s*-\s*Build sheets:\s*(.*?)\s*$", re.M)
@@ -147,7 +166,9 @@ def grill_lint(rel=str, engines=None):
             spec = importlib.util.spec_from_file_location("cypress_grill_lint", path)
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
-            if all(hasattr(mod, attr) for attr in ("plan_graph", "pack", "inc_key", "ordered_tests", "canonical_inc", "increment_refs")):
+            required = ("plan_graph", "pack", "inc_key", "ordered_tests", "canonical_inc",
+                        "increment_refs", "legacy_increments", "floor_rows", "valid_phase")
+            if all(hasattr(mod, attr) for attr in required):
                 mod.ENGINE_PATH = path
                 return mod, older
             older = older or path
@@ -280,6 +301,69 @@ def meaningful(value: str) -> bool:
     return bool(value.strip()) and not value.strip().startswith("<") and value.strip().lower() not in {"none", "n/a", "pending", "tbd", "—"}
 
 
+def evidence_ref(value: str) -> bool:
+    return meaningful(value) and value.isprintable()
+
+
+def digest_json(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def publish_record(path: Path, record: dict):
+    """No torn or overwritten attestations, even with concurrent writers."""
+    if path.resolve() != path:
+        raise Refusal(f"linked evidence path: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8") as f:
+        json.dump(record, f, sort_keys=True, indent=2)
+        f.write("\n")
+        f.flush()
+        try:
+            os.link(f.name, path)
+        except FileExistsError:
+            raise Refusal(f"{path.name} already exists, preserve the original evidence") from None
+
+
+CHECK_RUN_RE = re.compile(r"(- \*\*Check:\*\*[ \t]*run\b)(.*)", re.I)
+
+
+def _without_run_result(rest: str) -> str:
+    """spec-lint reads a run's result from the first arrow after its first
+    command. Keep what precedes it, later commands and their arrows included,
+    and drop a bare date recorded in front of the arrow."""
+    spans = [m.span() for m in re.finditer(r"(`+).+?\1", rest)]
+    if "`" in rest and not spans:
+        return rest
+    for arrow in re.finditer(r"→|->", rest):
+        at = arrow.start()
+        if any(a <= at < b for a, b in spans):
+            continue
+        if spans and at < spans[0][1]:
+            continue
+        # Pre-kinds plans recorded plain commands, arrow spaced on both sides.
+        if not spans and not (rest[:at].endswith((" ", "\t")) and rest[arrow.end():].startswith((" ", "\t"))):
+            continue
+        rest = rest[:at]
+        break
+    return re.sub(r"[ \t]*\(\d{4}-\d{2}-\d{2}\)$", "", rest.rstrip(" \t"))
+
+
+def _without_results(gl, body: str) -> str:
+    """Only recorded results change during execution. Preserve commands,
+    including arrows inside backticks, and leave examples untouched."""
+    lines = body.splitlines(keepends=True)
+    for i, hidden in enumerate(gl.fenced(lines)):
+        if not hidden:
+            text = lines[i].rstrip("\r\n")
+            end = lines[i][len(text):]
+            if run := CHECK_RUN_RE.fullmatch(text):
+                text = run[1] + _without_run_result(run[2])
+            text = re.sub(r"^(- \*\*Check:\*\*[ \t]*review)\b[ \t]*(?:[—–:,-]|(?=(?:pending|confirmed)\b)).*",
+                          r"\1", text, flags=re.I)
+            lines[i] = text.rstrip(" \t") + end if text.startswith("- **Check:**") else text + end
+    return "".join(lines).strip()
+
+
 def _design_index(gl, path: Path, raw: str):
     """Parse common design sections and contract blocks once per spec snapshot."""
     text = gl.strip_comments(raw)
@@ -296,18 +380,22 @@ def _design_index(gl, path: Path, raw: str):
     body = secs.get(4, "")
     matches = list(gl.CONTRACT_DECL_RE.finditer(gl.mask_fences(body)))
     selected = {}
+    remainder, cursor = [], 0
     for i, m in enumerate(matches):
         slug = m.group(1)
         end = matches[i + 1].start() if i + 1 < len(matches) else len(body)
         # Stop at the next non-contract subsection, e.g. declared values.
-        heading = re.search(r"^###\s", gl.mask_fences(body[m.end():end]), re.M)
+        heading = re.search(r"^(?:###\s|####[ \t]+Declared values,)", gl.mask_fences(body[m.end():end]), re.M)
         if heading:
             end = m.end() + heading.start()
-        block = body[m.start():end].strip()
-        # Only the result on a Check line changes during ordinary execution.
-        block = re.sub(r"(^\s*-\s*\*\*Check:\*\*\s*run[^\n]*?)\s*→[^\n]*$", r"\1", block, flags=re.M)
-        block = re.sub(r"(^\s*-\s*\*\*Check:\*\*\s*review)\s*[—–-][^\n]*$", r"\1", block, flags=re.M)
-        selected[slug] = None if slug in selected else block
+        remainder.append(body[cursor:m.start()])
+        cursor = end
+        selected[slug] = None if slug in selected else _without_results(gl, body[m.start():end])
+    # Shared constraints and declared values are outside named contract blocks.
+    remainder.append(body[cursor:])
+    if extra := _without_results(gl, "".join(remainder)):
+        common.append(f"§4: {extra}")
+        shared.append(f"§4: {extra}")
     # Ticking an acceptance criterion records progress, not a design change.
     secs[9] = re.sub(r"^(\s*-\s*)\[[xX]\]", r"\1[ ]", secs.get(9, ""), flags=re.M)
     common += [f"§{n}: {secs.get(n, '').strip()}" for n in (1, 2, 3, 5, 6, 7, 8, 9)]
@@ -360,6 +448,8 @@ class Cycle:
         else:
             self._parse_plan(plan_text)
         self._read_record()
+        self._confirmations = {}
+        self._scope_source = None
         self._read_spawns()
         self._read_questions()
         self._read_commits()
@@ -383,6 +473,7 @@ class Cycle:
         """The plan's decisions from its text; no file is touched (cycle-export.py
         feeds it text it read through the plant-root confinement)."""
         gl = self.gl
+        self._plan_source = raw
         text = gl.strip_comments(raw)
         self.plan_sections = gl.sections(text)
         self.design_floor = design_floor(gl, self.plan_sections)
@@ -390,6 +481,13 @@ class Cycle:
         if sheets and (len(sheets) != 1 or not re.fullmatch(rf"from 0*{POSITIVE_INC_ID}", sheets[0])):
             raise Refusal("§0 Build sheets must occur once as `from N` (positive increment number)")
         self.sheet_floor = gl.canonical_inc(sheets[0].split()[1]) if sheets else None
+        if hasattr(gl, "plan_floors"):
+            try:
+                gl.plan_floors(self.plan_sections.get(0, ""))
+            except ValueError as exc:
+                raise Refusal(str(exc)) from exc
+        if self.sheet_floor and (not self.design_floor or gl.inc_key(self.sheet_floor) < gl.inc_key(self.design_floor)):
+            raise Refusal("§0 Build sheets require Design readiness from the same or an earlier increment")
         fails: list[str] = []
         incs = gl.increments(self.plan_sections.get(9, ""), fails, self.plan)
         self.inc_blocks = {n: (title, block) for n, title, block in incs}
@@ -411,6 +509,16 @@ class Cycle:
         self.order = {n: i for i, n in enumerate(numbers)}
         self.deps = {n: list(dict.fromkeys(d)) for n, _t, d, *_ in graph}
         self.phase = {n: (ph.split()[0] if ph else "") for n, *_, ph, _f in graph}
+        try:
+            legacy = gl.legacy_increments(self.plan_sections.get(0, ""), numbers)
+            self.design_rows = gl.floor_rows(numbers, self.design_floor, legacy)
+            self.sheet_rows = gl.floor_rows(numbers, self.sheet_floor, legacy)
+        except ValueError as exc:
+            raise Refusal(str(exc)) from exc
+        for n, *_, phase, _ in graph:
+            if n in self.design_rows and not gl.valid_phase(phase):
+                raise Refusal(f"§9 increment {n}: invalid Phase: {phase or '(absent)'}. "
+                              "Use RED, GREEN or prose. Split mixed phases.")
         self.qualified = {n: set(refs) for n, _t, _d, _l, refs, *_ in graph}
         self.contracts = {n: {c.split("/", 1)[1] for c in refs} for n, _t, _d, _l, refs, *_ in graph}
         self.tokens = gl.file_tokens(graph)
@@ -427,10 +535,14 @@ class Cycle:
 
     def _read_record(self):
         self._blank_record()
-        if not self.record_path.is_file():
-            return
-        shown = self.rel(self.record_path)
-        self._parse_record(read_utf8(self.record_path, shown), shown)
+        self._record_source = self._current_record()
+        if self._record_source is not None:
+            self._parse_record(self._record_source, self.rel(self.record_path))
+
+    def _current_record(self):
+        if self.record_path.is_file():
+            return read_utf8(self.record_path, self.rel(self.record_path))
+        return None
 
     def _blank_record(self):
         self.red: dict[str, dict[str, str]] = {}
@@ -438,6 +550,7 @@ class Cycle:
         self.wrong: dict[str, str] = {}
         self.design: dict[str, dict] = {}
         self.reviews: list[dict] = []
+        self.review_inputs = {}
         self.ruled: set[tuple[str, str, str, str]] = set()
         self.expected: set[str] = set()
         self.not_run: set[str] = set()
@@ -459,6 +572,14 @@ class Cycle:
                 raise Refusal(f"{where}: {kind} carries nothing")
             if kind in ("design", "challenge", "resolution", "resolved", "review"):
                 self._read_design_line(kind, rest, where, extra)
+            elif kind == "review-input":
+                parts = rest.split()
+                if len(parts) != 3 or not SHA_RE.fullmatch(parts[2]):
+                    raise Refusal(f"{where}: review-input needs increment, spawn and SHA-256")
+                key = (self._known(parts[0], where), parts[1])
+                if key in self.review_inputs:
+                    raise Refusal(f"{where}: duplicate review-input")
+                self.review_inputs[key] = parts[2]
             elif kind == "red":
                 f = rest.split(" ", 2)
                 if len(f) < 3 or not SHA_RE.match(f[1]):
@@ -528,9 +649,8 @@ class Cycle:
         self.in_flight: dict[str, tuple[str, str]] = {}
         log = self.plan.parent / "spawns.jsonl"
         self.spawns: list[dict] = []
-        if not log.is_file():
-            return
-        self._parse_spawns(read_utf8(log, self.rel(log)), self.rel(log))
+        self._spawn_source = read_utf8(log, self.rel(log)) if log.is_file() else ""
+        self._parse_spawns(self._spawn_source, self.rel(log))
 
     def _parse_spawns(self, text: str, shown: str):
         for i, raw in enumerate(text.splitlines(), 1):
@@ -583,10 +703,18 @@ class Cycle:
             if child.is_dir() and (child / ".git").exists():
                 yield child
 
+    def _path_root(self, path: str) -> Path:
+        return self._children.get(path.partition("/")[0], self.top)
+
+    @staticmethod
+    def _green_refs(subject):
+        match = GREEN_SUBJECT.match(subject)
+        return {f"{match[2]}/{slug}" for slug in SLUG_RE.findall(match[1])} if match else set()
+
     def _read_commits(self):
         roots = list(self._commit_roots())
-        children = {p.name: p for p in roots[1:]}
-        histories = {}
+        self._children = {p.name: p for p in roots[1:]}
+        histories = self._histories = {}
         for root in roots:
             marker = root / ".git"
             if marker.is_symlink() or not (marker.is_dir() or marker.is_file()):
@@ -596,12 +724,11 @@ class Cycle:
                 continue
             refs = histories[root] = set()
             for line in log.stdout.splitlines():
-                if match := GREEN_SUBJECT.match(line):
-                    refs.update(f"{match[2]}/{slug}" for slug in SLUG_RE.findall(match[1]))
+                refs.update(self._green_refs(line))
         # A child-qualified path binds the evidence to that checkout. A RED
         # naming only a local test follows its GREEN's repository. Older plans
         # with no repository paths keep the umbrella-wide search.
-        scopes = {n: {children[d] for p in paths if (d := p.partition("/")[0]) in children}
+        scopes = {n: {self._path_root(p) for p in paths} - {self.top}
                   for n, paths in self.tokens.items()}
         combined = set().union(*histories.values())
         self.committed: set[str] = set()
@@ -613,23 +740,168 @@ class Cycle:
             elif self.qualified[n] <= (set().union(*(histories[p] for p in targets)) if targets else combined):
                 self.committed.add(n)
 
+        # Keep the old inference for other units and out-of-scope history.
+        self._landings = None
+        self.uncredited = []
+        path = self.unit_dir / "spec-scope.json"
+        if path.exists() or path.is_symlink():
+            self._read_landings(path)
+
+    def _landing_targets(self, rows):
+        """Check each owner once, including bare names and files yet to be created."""
+        groups = {}
+        for n, row in rows.items():
+            if row["phase"] != "GREEN":
+                continue
+            names = self.gl.path_pieces(self.graph[self.order[n]][-1])
+            if not names:
+                raise Refusal(f"increment {n}: name the files to land in Files touched")
+            groups.setdefault(self._path_root(names[0]), {})[n] = names
+        for group in groups.values():
+            root = self._file_owner({p for names in group.values() for p in names}, review=True)
+            yield root, {n: {str((self.top / p).relative_to(root)) for p in names}
+                         for n, names in group.items()}
+
+    def _landing_bases(self, rows):
+        bases = {}
+        for root, files in self._landing_targets(rows):
+            head = self._review_git(root, "rev-parse", "--verify", "HEAD").strip()
+            for n in files:
+                bases[n] = dict(root=self.rel(root), base=head)
+        return bases
+
+    def _read_landings(self, path):
+        """A subject in earlier history or in a sibling's diff cannot land this row."""
+        if path.resolve() != path or not path.is_file():
+            raise Refusal("recover the original local spec-scope.json")
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            scope, approval = record["scope"], record["approval"]
+            rows, bases = scope["rows"], scope["landings"]
+            if (not evidence_ref(approval) or record["digest"] != digest_json([approval, scope])
+                    or scope["unit"] != self.unit_dir.name or scope["plan"] != self.plan.name
+                    or bases.keys() != {n for n, row in rows.items() if row["phase"] == "GREEN"}
+                    or not bases or any(not REVISION_RE.fullmatch(b["base"]) or not isinstance(b["root"], str)
+                                        for b in bases.values())):
+                raise ValueError
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise Refusal("invalid scope or missing landing bases. Recover the approved original "
+                          "or start-spec under fresh approval in a new unit") from None
+
+        self._landings = bases
+        inferred = self.committed.intersection(rows)
+        self.committed.difference_update(rows)
+        for n, row in rows.items():
+            if self.phase.get(n) != row["phase"] or sorted(self.qualified[n]) != row.get("obligations"):
+                raise Refusal(f"increment {n}: scope changed. Reconcile under fresh approval")
+
+        for root, files in self._landing_targets(rows):
+            base = bases[next(iter(files))]["base"]
+            if any(bases[n] != dict(root=self.rel(root), base=base) for n in files):
+                raise Refusal(f"{root.name}: restore the approved checkout before continuing")
+            if git(root, "--no-replace-objects", "merge-base", "--is-ancestor", base, "HEAD").returncode:
+                raise Refusal(f"{root.name}: return to the approved history at {base[:10]} "
+                              "or start-spec under fresh approval in a new unit")
+            # Only descendants of the approved tip count, even across a merge.
+            # Count each qualified slug on the diff that actually names it.
+            covered = {n: set() for n in files}
+            touched = {n: set() for n in files}
+            log = self._review_git(root, "log", "--ancestry-path", "--format=%H%x00%s", f"{base}..HEAD")
+            for line in log.splitlines():
+                rev, _, subject = line.partition("\0")
+                refs = self._green_refs(subject)
+                if not refs or not any(self.qualified[n] & refs for n in files):
+                    continue
+                changed = set(self._review_git(root, "diff", "--no-ext-diff", "--no-renames",
+                                               "--name-only", "-z", rev + "^1", rev, "--").split("\0"))
+                for n, paths in files.items():
+                    if paths & changed and self.qualified[n] & refs:
+                        covered[n].update(refs)
+                        touched[n].update(changed & paths)
+            self.committed.update(n for n, paths in files.items()
+                                  if self.qualified[n] <= covered[n] and paths <= touched[n])
+
+        # An own GREEN can carry the RED's landing. Its test observation
+        # and the last consumer's lane are still separate obligations.
+        for n in rows:
+            if self.phase[n] == "RED":
+                owners = (g for g in self.own_greens[n] if g in bases and g in self.committed)
+                if self.qualified[n] <= set().union(*(self.qualified[g] for g in owners)):
+                    self.committed.add(n)
+        self.uncredited = sorted((inferred & bases.keys()) - self.committed, key=self.order.get)
+
     # ---- derived state ---------------------------------------------------------
     def recorded(self) -> set[str]:
         return {n for n in self.red if n not in self.wrong}
 
     def lane_live(self, r: str) -> bool:
-        """An observed RED holds its files as a live lane until its own GREEN commits."""
-        return not any(g in self.committed for g in self.own_greens.get(r, []))
+        """Exclusivity through the last consumer. Proof survives release."""
+        owners = self.own_greens.get(r, [])
+        return not owners or any(g not in self.committed for g in owners)
 
-    def satisfied(self, d: str, n: str) -> bool:
-        if self.phase[d] == "RED" and self.test_owner(d) == "none":
-            return True     # no test is owed, so there is no RED to wait for
-        if self.phase[d] == "RED":
-            og = self.own_greens.get(d, [])
-            if n in og:
-                return d in self.recorded()
-            return any(g in self.committed for g in og)
-        return d in self.committed
+    def red_digest(self, path: str) -> str:
+        f = self.top / path
+        if not f.is_file() or f.resolve() != f or not f.is_relative_to(self.top):
+            return "missing"
+        return sha256(f)
+
+    def _current_review(self, n, checks):
+        # Shared only within one observation. Never carry a diff across commands.
+        if n not in checks:
+            checks[n] = self.review_checks(n)
+        return checks[n]
+
+    def _prerequisites(self, targets, held, checks):
+        """Return the usable edges into these targets, including their upstream chain.
+
+        A landing is a historical fact. A prerequisite can lose its acceptance
+        later. Follow only required paths, and check a shared revision once per
+        observation. RED users outside the owning pair need a released owner,
+        which can come later in the plan. A cycle cannot release itself.
+        """
+        pending, seen = list(targets), set()
+        while pending:
+            d, n = pending.pop()
+            if d in held:
+                continue
+            if self.phase[d] == "RED" and n not in self.own_greens[d]:
+                pending.extend((g, n) for g in self.own_greens[d] if g not in seen)
+            if d in seen or (self.phase[d] != "RED" and d not in self.committed):
+                continue
+            seen.add(d)
+            if self.governed(d):
+                pending.extend((p, d) for p in self.deps[d])
+
+        released, recorded = set(), self.recorded()
+
+        def available(d, n):
+            if d not in released:
+                return False
+            if self.phase[d] != "RED":
+                return True
+            owners = self.own_greens[d]
+            if self.test_owner(d) == "none" and (n in owners or not any(self.governed(g) for g in owners)):
+                return True
+            return d in recorded if n in owners else any(g in released for g in owners)
+
+        waiting = sorted(seen, key=self.order.get)
+        while waiting:
+            later = []
+            for d in waiting:
+                if self.governed(d):
+                    if not all(available(p, d) for p in self.deps[d]):
+                        later.append(d)
+                        continue
+                    if self.phase[d] == "GREEN" and any(why for why, _ in self._current_review(d, checks).values()):
+                        continue
+                released.add(d)
+            if len(later) == len(waiting):
+                break
+            waiting = later
+        return available
+
+    def satisfied(self, d: str, n: str, held=()) -> bool:
+        return self._prerequisites([(d, n)], held, {})(d, n)
 
     def touches(self, e: dict, n: str) -> int:
         """0, or the condition (1, or 2 for its own RED's test) an entry holds n under."""
@@ -642,7 +914,7 @@ class Cycle:
         return 0
 
     def governed(self, n: str) -> bool:
-        return self.design_floor is not None and self.gl.inc_key(n) >= self.gl.inc_key(self.design_floor) and self.phase[n] in ("RED", "GREEN")
+        return n in self.design_rows and self.phase[n] in ("RED", "GREEN")
 
     def visual_design(self, n: str) -> list[Path]:
         """The design leaves a §9 row's optional `Visual design:` line names,
@@ -797,14 +1069,17 @@ class Cycle:
             assigned = author or row.get("role") == "tester" or (
                 row.get("role") == "implementer" and row.get("kind") == "merged")
             if assigned and isinstance(unit, str) and unit:
-                if unit != local:
-                    return set()
                 if isinstance(ids, list) and ids and all(re.fullmatch(POSITIVE_INC_ID, n) for n in ids):
                     return set(ids)
+                if unit != local:
+                    return set()
             return set(self.gl.increment_refs(str(row.get("task", "")))) & self.order.keys()
         valid_unit = isinstance(unit, str) and unit.strip() and "/" not in unit and unit not in (".", "..")
         if valid_unit and unit != local:
-            return set()   # assignment validation is local to the selected unit
+            # A different unit changes the evidence ledger, not the physical
+            # checkout. Reserve named rows without importing its precheck grant.
+            return set(ids) if author and isinstance(ids, list) and all(
+                re.fullmatch(POSITIVE_INC_ID, n) for n in ids) else set()
         kind = "first-case" if cue else "grouped precheck"
         if not (author and valid_unit and not (cue and group)
                 and isinstance(ids, list) and all(re.fullmatch(POSITIVE_INC_ID, n) for n in ids)
@@ -820,7 +1095,81 @@ class Cycle:
             raise Refusal("spawns.jsonl: invalid grouped precheck assignment")
         return set(ids)
 
-    def state(self):
+    def _lane_key(self, pos: int, row: dict, n: str) -> str:
+        return digest_json([self.plan.name, pos, row, n])
+
+    def _reservations(self):
+        """Close a single occurrence, never all rows sharing an id, task or lane."""
+        folder = self.plan.parent / "lane-closures"
+        if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+            raise Refusal("unsafe lane-closures directory")
+        closed = {p.stem for p in folder.glob("*.json")}
+        for pos, row in enumerate(self.spawns, 1):
+            role = str(row.get("role", ""))
+            for n in sorted(self._flight_targets(row), key=self.gl.inc_key):
+                key = self._lane_key(pos, row, n)
+                if key in closed:
+                    path = folder / (key + ".json")
+                    if path.is_symlink() or not path.is_file():
+                        raise Refusal(f"unsafe lane closure: {key}")
+                    try:
+                        data = json.loads(path.read_text(encoding="utf-8"))
+                        if not (data["assignment"] == key and data["increment"] == n
+                                and data["outcome"] in ("returned", "cancelled", "superseded")
+                                and evidence_ref(data["evidence"])):
+                            raise ValueError
+                    except (KeyError, ValueError, TypeError, AttributeError):
+                        raise Refusal(f"invalid lane closure: {key}") from None
+                    continue
+                # An amended plan cannot retroactively invalidate a well-formed
+                # log. Retain the visible lane until reconciled, never guess a
+                # replacement target from the task or revive the old offer.
+                if n not in self.phase:
+                    yield n, pos, key, (f"reconcile: increment {n} left this plan. Check the old assignment before dispatch.")
+                    continue
+                ph = self.phase[n]
+                if ph != "GREEN" and ("first_case" in row or "precheck_basis" in row):
+                    if n not in self.committed:
+                        yield n, pos, key, ("was assigned as GREEN, reconcile the old lane before dispatch. "
+                                     "Check lanes and close the original assignment once the writer stops")
+                    continue
+                red_writer = role == "tester" or (role == "implementer" and row.get("kind") == "merged")
+                fits = red_writer if ph == "RED" else (role == "implementer") if ph == "GREEN" \
+                    else role not in NOT_PROSE_WORKERS
+                done = (n in self.red or n in self.wrong) if ph == "RED" else n in self.committed
+                if ph == "RED" and row.get("unit") and row["unit"] != self.unit_dir.name:
+                    # No other unit's observation satisfies this unit's RED.
+                    done = not self.lane_live(n)
+                if fits and not done:
+                    yield n, pos, key, f"{row.get('spawn_id', '?')} ({role}), " + \
+                        ("no RED recorded" if ph == "RED" else "not committed")
+
+    def lanes(self):
+        return [f"increment {n} row {pos} assignment {key} — {reason}"
+                for n, pos, key, reason in self._reservations()]
+
+    def close_lane(self, n: str, assignment: str, outcome: str, evidence: str) -> str:
+        if not evidence_ref(evidence) or outcome not in ("returned", "cancelled", "superseded"):
+            raise Refusal("close-lane needs the actual outcome and a single-line evidence reference")
+        if not any((n, assignment) == (target, key) for target, _, key, _ in self._reservations()):
+            raise Refusal("no matching outstanding assignment. Recheck lanes before closing")
+        publish_record(self.plan.parent / "lane-closures" / (assignment + ".json"),
+                       dict(assignment=assignment, increment=n, outcome=outcome, evidence=evidence))
+        return f"released assignment {assignment} for increment {n}. No landing or verdict inferred"
+
+    def write_lanes(self, flight):
+        """One ownership map for --next, author dispatch and repairs."""
+        lanes = [(m, t, {m}) for m in sorted(flight, key=self.gl.inc_key) for t in self.tokens[m]]
+        for r in sorted(self.recorded(), key=self.gl.inc_key):
+            if self.lane_live(r):
+                lanes += [(r, p, {r, *self.own_greens.get(r, [])}) for p in sorted(self.red[r])]
+        return lanes
+
+    def lane_conflict(self, targets, lanes):
+        return next(((m, f) for m, f, admits in lanes for target in targets if target not in admits
+                     for t in self.tokens[target] if self.gl.shared_file(t, f)), None)
+
+    def state(self, *, checks=None):
         nums = sorted(self.order, key=self.order.get)
         recorded = self.recorded()
         unruled, holding, unattributed = self.question_state()
@@ -829,84 +1178,69 @@ class Cycle:
             why = self.ruling_hold(n, holding)
             if why:
                 held[n] = why
-            elif n not in self.committed or (self.governed(n) and self.review_holds(n)):
-                design = self.design_hold(n)
-                via = next((d for d in self.deps[n] if d in held), None)
-                if design:
+                continue
+            if n not in self.committed or (self.governed(n) and self.review_holds(n)):
+                if design := self.design_hold(n):
                     held[n] = f"design readiness: {design}"
-                elif via is not None:
-                    prefix = "design readiness: " if held[via].startswith("design readiness:") else ""
-                    held[n] = prefix + f"with increment {via}, which it depends on"
+                    continue
+            # A committed row may still be downstream of a newly failed tip.
+            if via := next((d for d in self.deps[n] if d in held), None):
+                prefix = "design readiness: " if held[via].startswith("design readiness:") else ""
+                held[n] = prefix + f"with increment {via}, which it depends on"
 
         flight: dict[str, str] = {}
         waits: list[str] = []
-        for row in self.spawns:
-            role = str(row.get("role", ""))
-            for n in sorted(self._flight_targets(row), key=self.gl.inc_key):
-                # An amended plan cannot retroactively invalidate a well-formed
-                # log. Retain the visible lane until reconciled, never guess a
-                # replacement target from the task or revive the old offer.
-                if n not in self.phase:
-                    waits.append(f"reconcile: increment {n} left this plan. Check the old assignment before dispatch.")
-                    continue
-                ph = self.phase[n]
-                if ph != "GREEN" and ("first_case" in row or "precheck_basis" in row):
-                    if n not in self.committed:
-                        flight[n] = ("was assigned as GREEN, reconcile the old lane before dispatch. "
-                                     "Use a fresh unit for replacement work")
-                    continue
-                red_writer = role == "tester" or (role == "implementer" and row.get("kind") == "merged")
-                fits = red_writer if ph == "RED" else (role == "implementer") if ph == "GREEN" \
-                    else role not in NOT_PROSE_WORKERS
-                done = (n in self.red or n in self.wrong) if ph == "RED" else n in self.committed
-                if fits and not done:
-                    flight[n] = f"{row.get('spawn_id', '?')} ({role}), " + \
-                        ("no RED recorded" if ph == "RED" else "not committed")
+        for n, _, _, reason in self._reservations():
+            if n in self.phase:
+                flight[n] = reason
+            else:
+                waits.append(reason)
 
-        lanes: list[tuple[str, str, set[str]]] = []     # (owner, file, increments the lane admits)
-        for m in sorted(flight, key=self.gl.inc_key):
-            lanes += [(m, t, {m}) for t in self.tokens[m]]
-        for r in sorted(recorded, key=self.gl.inc_key):
-            if self.lane_live(r):
-                lanes += [(r, p, {r, *self.own_greens.get(r, [])}) for p in sorted(self.red[r])]
+        lanes = self.write_lanes(flight)
         ready: dict[str, list[str]] = {"RED": [], "prose": [], "GREEN": []}
+        edges = ((d, n) for n in nums if n not in self.committed and n not in held
+                 for d in self.deps[n])
+        satisfied = self._prerequisites(edges, held, {} if checks is None else checks)
         for n in nums:
             ph = self.phase[n]
             if ph not in ready or n in self.committed or n in held or n in flight \
                     or (ph == "RED" and (n in self.red or n in self.wrong or self.test_owner(n) == "none")):
                 continue
-            if not all(self.satisfied(d, n) for d in self.deps[n]):
+            if not all(satisfied(d, n) for d in self.deps[n]):
                 continue
             targets = [n]
             if ph == "RED" and self.test_owner(n) == "merged":
                 g, = self.own_greens[n]
                 if g in held or g in flight or g in self.committed or not all(
-                        d == n or self.satisfied(d, g) for d in self.deps[g]):
+                        d == n or satisfied(d, g) for d in self.deps[g]):
                     waits.append(f"waits: increment {n} — its merged GREEN {g} is not available")
                     continue
                 targets.append(g)
-            clash = next(((m, f) for m, f, admits in lanes for target in targets if target not in admits
-                          for t in self.tokens[target] if self.gl.shared_file(t, f)), None)
+            clash = self.lane_conflict(targets, lanes)
             if clash:
                 waits.append(f"waits: increment {n} — shares {clash[1]} with the live lane of increment {clash[0]}")
                 continue
             ready[ph].append(n)
 
-        expected = sorted({t for r in recorded if self.lane_live(r) for t in self.tests.get(r, ())})
+        # A first landing ends the failure exemption, even while another
+        # consumer is still using the test file.
+        expected = sorted({t for r in recorded if not any(g in self.committed for g in self.own_greens.get(r, ()))
+                           for t in self.tests.get(r, ())})
         mismatches = []
         for r in sorted(recorded, key=self.gl.inc_key):
-            if not self.lane_live(r):
-                continue
             for p, want in sorted(self.red[r].items()):
-                f = self.top / p
-                now = sha256(f) if f.is_file() else "missing"
+                now = self.red_digest(p)
                 if now != want:
                     mismatches.append(f"mismatch: {p} — increment {r} recorded {want[:12]}, now {now[:12]}")
         return held, unruled, unattributed, flight, waits, ready, expected, mismatches
 
     # ---- the report --------------------------------------------------------------
     def report(self, *, accepted_only=False, show_next=False) -> tuple[list[str], int]:
-        held, unruled, unattributed, flight, waits, ready, expected, mismatches = self.state()
+        observed = {}
+        held, unruled, unattributed, flight, waits, ready, expected, mismatches = self.state(checks=observed)
+        scope = self.checked_scope() if show_next else None
+        if scope:
+            ready = {phase: [n for n in ids if n in scope["rows"]] for phase, ids in ready.items()}
         out = [f"cycle: {self.plan.name}, unit {self.unit_dir.name} — {len(self.order)} increment(s): "
                f"{len(self.committed)} committed, {len(self.recorded())} RED observed, "
                f"{len(flight)} in flight, {len(held)} held"]
@@ -927,6 +1261,9 @@ class Cycle:
         if self.committed:
             out.append("landed (inferred from commit subjects): increment(s) "
                        + ", ".join(map(str, sorted(self.committed, key=self.order.get))))
+        for n in self.uncredited:
+            out.append(f"landing: increment {n} — earlier or unrelated subject not credited. "
+                       "Land the row's files and contracts after approval or reconcile earlier work with the owner")
         if self.unknown:
             out.append("landed: unknown (no commit names its contracts) — increment(s) "
                        + ", ".join(map(str, self.unknown)))
@@ -935,7 +1272,7 @@ class Cycle:
         out += mismatches
         out += [f"question: {e['id']} in {e['file']} touches no increment by number, file or contract "
                 f"— the lead attributes it" for e in unattributed]
-        queue = self.review_queue() if self.design_floor is not None else {}
+        queue = self.review_queue(observed) if self.design_floor is not None else {}
         acceptance = self.acceptance_holds(queue)
         if self.design_floor is not None:
             for role in ("reviewer", "security"):
@@ -985,12 +1322,17 @@ class Cycle:
         if show_next:
             handoffs = []
             for n, checks in queue.items():
+                if scope and n not in scope["rows"]:
+                    continue
                 action = self.review_handoff(n, checks, held)
                 if action:
                     handoffs.append(f"handoff: increment {n} — {action}")
             out += handoffs
             if any(ready.values()) or not handoffs:
                 out += self.next_actions(ready)
+        if accepted_only:
+            out.append(f"acceptance scope: {len(self.committed.intersection(queue))} landed governed GREEN(s) "
+                       "only. Use complete-spec for whole-spec delivery.")
         return out, 1 if mismatches or (accepted_only and acceptance) else 0
 
     def pack_ready(self, members: list[str], ph: str):
@@ -1064,6 +1406,8 @@ class Cycle:
         brief = self._brief()
         if ready is None:
             ready = self.state()[5]
+            if scope := self.checked_scope():
+                ready = {phase: [n for n in ids if n in scope["rows"]] for phase, ids in ready.items()}
         kinds = {"RED": "red", "GREEN": "increment", "prose": ""}
         then = {"RED": "cycle.py record-red N --unit U --file F --test ID (one per increment)",
                 "GREEN": "review the tested diff, record each governed verdict with cycle.py record-review, "
@@ -1161,6 +1505,21 @@ class Cycle:
                 self._brief_mod = None
         return self._brief_mod
 
+    def _once(self, rows):
+        """Logged rows in issue order, an older brief.py's repeat of one dispatch
+        left out by brief.py's own rule. Without that rule, every row."""
+        same = getattr(self._brief(), "same_dispatch", None)
+        seen = {}
+        for row in rows:
+            earlier = seen.setdefault(row.get("spawn_id"), [])
+            if same and any(same(first, row) for first in earlier):
+                continue
+            earlier.append(row)
+            yield row
+
+    def _dispatches(self, spawn: str) -> list:
+        return list(self._once(r for r in self.spawns if r.get("spawn_id") == spawn))
+
     def test_owner(self, n: str) -> str:
         """The one determination of who writes a RED's test (`tiers.execution-paths`):
         `none` (the row cites no test, so no RED writer is owed), `merged` (a test is
@@ -1188,7 +1547,7 @@ class Cycle:
         consequential, or a RED or GREEN whose test and code go to two workers (an
         independent tester is owed). A merged or no-test RED/GREEN pair, however many
         plan rows it has, owes none for that reason."""
-        if not self.governed(n) or self.sheet_floor is None or self.gl.inc_key(n) < self.gl.inc_key(self.sheet_floor):
+        if not self.governed(n) or n not in self.sheet_rows:
             return False
         value = self.gl.fields(self.inc_blocks[n][1]).get("Design", "")
         m = RISK_RE.fullmatch(value)
@@ -1225,11 +1584,50 @@ class Cycle:
 
     def check_red_inputs(self, n: str) -> None:
         for red, greens in self.own_greens.items():
-            if (n in greens or n == red) and self.lane_live(red):
+            if n in greens or n == red:
                 for path, want in self.red.get(red, {}).items():
-                    f = self.top / path
-                    if not f.is_file() or sha256(f) != want:
-                        raise Refusal(f"RED {red} changed: {path}")
+                    if self.red_digest(path) != want:
+                        raise Refusal(f"RED {red} changed: {path} (any later write to a recorded test file, a "
+                                      f"planned new case included: record-red {red} again with --ruling RID, "
+                                      "then review the GREEN anew)")
+
+    def _review_inputs(self, n: str) -> str:
+        """Fingerprint the actual RED observations, including replacements."""
+        self.check_red_inputs(n)
+        reds = {r for r, owners in self.own_greens.items() if n in owners}
+        if not reds:
+            return ""
+        return digest_json([[r, self.red.get(r), sorted(self.tests.get(r, ())),
+                             sorted(entry for entry in self.ruled if entry[1] == r)] for r in sorted(reds)])
+
+    def _check_landed_red(self, n):
+        """A locally restored test may differ from both HEAD and the index."""
+        for r, owners in self.own_greens.items():
+            if n not in owners:
+                continue
+            for path in self.red.get(r, {}):
+                root = self._file_owner([path], review=True)
+                rel = str((self.top / path).relative_to(root))
+                head = self._review_git(root, "rev-parse", "--verify", "HEAD").strip()
+                if self._review_change(root, [rel], head):
+                    raise Refusal(f"RED {r} differs from the committed or staged test: {path}")
+
+    def _stale_review(self, n, last):
+        try:
+            current = self._review_inputs(n)
+            if current and n in self.committed:
+                self._check_landed_red(n)
+        except (Refusal, OSError, ValueError) as exc:
+            return str(exc)
+        original = self.review_inputs.get((n, last["spawn"]))
+        if original is None:
+            # Records written before review-input have no binding across
+            # rulings. Keep unaffected historic reviews readable.
+            if not any(n in self.own_greens.get(r, []) for _, r, _, _ in self.ruled):
+                return ""
+        if current != original:
+            return f"RED basis changed since {last['spawn']}. Rerun and review"
+        return ""
 
     def check_first_case(self, n: str, item: int, state) -> None:
         """A pointer can narrow attention only on the first dispatch of a ready GREEN."""
@@ -1516,6 +1914,19 @@ class Cycle:
             raise Refusal(f"increment {n}: a plan input is outside this row's automatic gate")
         return inputs
 
+    def gate_scope(self, n):
+        """One binding for gate, precheck and whole-spec verification."""
+        title, block = self.inc_blocks[n]
+        block = re.sub(r"^([ \t]*-[ \t]*Gate:.*`)[ \t]+non-test[ \t]*$", r"\1", block, flags=re.M | re.I)
+        row_digest = hashlib.sha256(json.dumps([title, block]).encode()).hexdigest()
+        return [self.rel(self.plan), self.unit_dir.name, n, row_digest]
+
+    def gate_identity(self, n, command, current):
+        inputs = self.gate_inputs(n, command)
+        env = GATE_ENV + evidence_here()
+        ident = evidence_identity(self.top, command, env, inputs, tree=True, snapshot=current)
+        return ident, env, inputs + ["--tree"]
+
     def run_gate(self, n: str, log_dir: Path, opts: dict | None = None) -> tuple[int, list[str]]:
         """Run the commands the row's `Gate:` names in backticks, quietly, through the
         evidence ledger. Reuse needs the same command, tree, authored sheet and
@@ -1532,29 +1943,29 @@ class Cycle:
             if word:
                 raise Refusal(f"increment {n}: `{word}` in `Gate:` is no command, file or shell builtin; "
                               "backticks in `Gate:` are commands, so name anything else without them")
-        required_proof = "" if nontest else BEHAVIORAL_PROOF
+        required_proof = NONTEST_PROOF if nontest else BEHAVIORAL_PROOF
         log_dir.mkdir(parents=True, exist_ok=True)
         ledger = self.unit_dir / "evidence.jsonl"
-        # Bind a pass even when the sheet is absent. Vetoes still apply to
-        # every result on the same command, environment and input identity.
-        # The trailing non-test waiver changes the proof needed, not
-        # the operation. A behavioral pass still suffices in that direction.
-        title, block = self.inc_blocks[n]
-        block = re.sub(r"^([ \t]*-[ \t]*Gate:.*`)[ \t]+non-test[ \t]*$", r"\1", block, flags=re.M | re.I)
-        row_digest = hashlib.sha256(json.dumps([title, block]).encode()).hexdigest()
-        scope = [self.rel(self.plan), self.unit_dir.name, n, row_digest]
+        scope = self.gate_scope(n)
 
         def snapshot(command: str) -> tuple[str, str, list[str]] | None:
             try:
-                inputs = self.gate_inputs(n, command)
-                env = GATE_ENV + evidence_here()
                 current = tree_tokens(self.top)
                 if "group_tree" in o and current != o["group_tree"]:
                     return None
-                ident = evidence_identity(self.top, command, env, inputs, tree=True, snapshot=current)
-                return ident, env, inputs + ["--tree"]
+                return self.gate_identity(n, command, current)
             except (Refusal, OSError, ValueError):
                 return None  # uncertain inputs: run without reuse or recording
+
+        def current_author():
+            if "refresh_author" not in o:
+                return True
+            try:
+                o["refresh_author"]()
+                return True
+            except (Refusal, ValueError, OSError) as exc:
+                lines.append(f"scope: NOT ESTABLISHED — {exc}. Reconcile the original assignment.")
+                return False
 
         lines, worst = [], 0
         for i, cmd in enumerate(cmds, 1):
@@ -1564,10 +1975,12 @@ class Cycle:
             if not before and "group_tree" in o:
                 raise Refusal(f"increment {n}: grouped inputs changed or unavailable before the gate")
             if before and not o["rerun"]:
-                verdict, why = ledger_verdict(ledger, {before[0]}, o["not_by"], required_proof=required_proof,
+                verdict, why = ledger_verdict(ledger, {before[0]}, o["not_by"], required_proof="" if nontest else required_proof,
                                               gate_scope=scope)
                 if verdict == "reuse":
                     lines.append(f"reused: `{cmd}` — {why}")
+                    if not current_author():
+                        return 1, lines
                     continue
             res = run_logged(cmd, self.top, log_dir, f"increment-{n}-{i}", o["timeout"])
             self.check_red_inputs(n)  # a command cannot rewrite the recorded check and claim a pass
@@ -1590,10 +2003,15 @@ class Cycle:
                                  "contract (an import, fixture or locator problem), which is a wrong RED, not an observed one")
                 if total > len(shown):
                     lines.append(f"  … {total - len(shown)} more failure(s) not shown; all of them are in {self.rel(res['log'])}")
-            if before and status in ("pass", "fail"):
-                # A changed input leaves neither endpoint proved. Keep a failure
-                # as a veto on the starting identity even if the command wrote files.
-                if ok and snapshot(cmd) != before:
+            # Keep failures as a veto on the starting identity, even after
+            # cancellation of the assignment or a change to the inputs.
+            if before and status == "fail":
+                ident, env, inputs = before
+                record_evidence(ledger, ident, cmd, env, inputs, "fail", o["by"], o["fresh_for"], gate_scope=scope)
+            if not current_author():
+                return 1, lines
+            if before and ok:
+                if snapshot(cmd) != before:
                     if "group_tree" in o:
                         lines[-1] = f"NOT ESTABLISHED: `{cmd}` changed or lost its inputs during grouped precheck"
                         return 1, lines
@@ -1601,7 +2019,8 @@ class Cycle:
                     continue
                 ident, env, inputs = before
                 record_evidence(ledger, ident, cmd, env, inputs,
-                                status, o["by"], o["fresh_for"], proof=required_proof if ok else "", gate_scope=scope)
+                                "pass", o["by"], o["fresh_for"], proof=required_proof, gate_scope=scope,
+                                complete=gate_status(res, nontest, integration=True)[0] == "pass")
         self.check_red_inputs(n)  # includes reuse before handback
         return worst, lines
 
@@ -1613,35 +2032,116 @@ class Cycle:
                 and (r.get("spawn_id") == spawn if spawn else r.get("role") in ("implementer", "tester"))]
         return rows[-1] if rows else None
 
+    def _author(self, n: str, spawn: str) -> dict | None:
+        """A missing explicit ID cannot turn into an unbound worktree check."""
+        row = self.spawn_row(n)
+        if row is None and not spawn:
+            return None
+        if not row or not row.get("spawn_id") or (spawn and spawn != row["spawn_id"]):
+            raise Refusal(f"increment {n}: name the current author assignment")
+        positions = [pos for pos, r in enumerate(self.spawns, 1) if r.get("spawn_id") == row["spawn_id"]]
+        if len(positions) != 1:
+            raise Refusal(f"increment {n}: ambiguous author assignment")
+        key = self._lane_key(positions[0], row, n)
+        folder = self.plan.parent / "lane-closures"
+        path = folder / (key + ".json")
+        if folder.is_symlink() or (folder.exists() and not folder.is_dir()) or path.is_symlink() or path.exists():
+            raise Refusal(f"increment {n}: assignment closed or closure uncertain. Check lanes")
+        return row
+
+    def _scope_root(self, ids) -> Path:
+        """Resolve the assignment before files exist. A bare name can make it mixed."""
+        names = {p for n in ids if str(n) in self.order
+                 for p in self.gl.path_pieces(self.graph[self.order[str(n)]][-1])}
+        return self._file_owner(names)
+
+    def _file_owner(self, names, *, review=False) -> Path:
+        """One binding for dispatch, handback and verification, even in a non-Git umbrella."""
+        roots = {self._path_root(p) for p in names}
+        if len(roots) > 1:
+            raise Refusal("the assignment spans multiple checkouts")
+        root = next(iter(roots), self.top)
+        for name in names:
+            path = self.top / name
+            if not path.is_relative_to(root) or ".." in path.parts:
+                raise Refusal(f"ambiguous assignment path: {name}")
+            parent = root
+            for part in path.relative_to(root).parts[:-1]:
+                parent /= part
+                if parent.is_symlink() or (parent / ".git").exists() or (parent / ".git").is_symlink():
+                    raise Refusal(f"linked directory or nested checkout in {name}")
+        if review or root != self.top:
+            if (root not in self._histories or (root / ".git").is_symlink()
+                    or self._review_git(root, "rev-parse", "--show-toplevel").rstrip("\n") != str(root)):
+                raise Refusal(f"cannot establish the assignment checkout at {root.name}")
+            if (root / ".git").is_file():
+                directory = self._review_git(root, "rev-parse", "--absolute-git-dir")
+                if any(self._review_git(other, "rev-parse", "--absolute-git-dir") == directory
+                       for other in self._histories if other != root):
+                    raise Refusal(f"{root.name} shares another checkout's Git directory")
+            if (root != self.top and self.top in self._histories
+                    and self._review_git(self.top, "ls-files", "-z", "--", *names)):
+                raise Refusal("assignment files tracked in both parent and child")
+        return root
+
+    def _scope_status(self, root: Path, *, strict=False) -> set[str]:
+        """Keep both sides of renames, in the same plant-relative form as the plan."""
+        flags = ("-c", "core.fileMode=true", "--no-optional-locks") if strict else ("--no-optional-locks",)
+        status = self._review_git(root, *flags, "status", "--porcelain=v1", "-z",
+                                  "--untracked-files=all").split("\0")
+        prefix = "" if root == self.top else root.name + "/"
+        changed, i = set(), 0
+        while i < len(status) and status[i]:
+            xy, path = status[i][:2], status[i][3:]
+            changed.add(prefix + path)
+            if "R" in xy or "C" in xy:
+                i += 1
+                changed.add(prefix + status[i])
+            i += 1
+        return changed
+
+    def child_baseline(self, ids) -> dict:
+        """Only an umbrella assignment may fall back to the legacy baseline."""
+        try:
+            root = self._scope_root(ids)
+            if root == self.top:
+                return {}
+            return dict(base_root=root.name, base_head=self._review_git(root, "rev-parse", "--verify", "HEAD").strip(),
+                        base_dirty=sorted(self._scope_status(root)))
+        except (Refusal, OSError):
+            return {"base_root": None}
+
+    def _baseline(self, n: str, spawn: str):
+        row = self._author(n, spawn)
+        root = self._scope_root([n])
+        if row is None and root == self.top:
+            return {}, root
+        if not row or row.get("base_root", ".") != str(root.relative_to(self.top)):
+            raise Refusal("missing or changed checkout for the brief's baseline")
+        base, dirty = row.get("base_head"), row.get("base_dirty")
+        if not (isinstance(base, str) and REVISION_RE.fullmatch(base)
+                and isinstance(dirty, list) and all(isinstance(p, str) and p
+                    and (root == self.top or p.startswith(root.name + "/")) for p in dirty)):
+            raise Refusal(f"incomplete baseline for {root.name}")
+        if git(root, "--no-replace-objects", "merge-base", "--is-ancestor", base, "HEAD").returncode != 0:
+            raise Refusal(f"the brief's HEAD {base[:10]} is not an ancestor of {root.name}'s HEAD")
+        return row, root
+
     def scope(self, n: str, spawn: str = "") -> tuple[bool, list[str]]:
         """(established, lines): the files changed since this worker's brief was composed
         (the commits since its recorded HEAD and the working tree), sorted into the row's
         own files, mechanical plan artifacts, files dirty before the brief, files another
         live lane names, and the rest, which owe a reason. Attribution that git cannot
         support is said so; it is never reported as clean."""
-        def run(*args):
-            r = git(self.top, *args)
-            if r.returncode != 0:
-                raise Refusal(f"git {' '.join(args[:2])} failed: {(r.stderr.strip().splitlines() or ['?'])[-1]}")
-            return r.stdout
         try:
-            status = run("status", "--porcelain=v1", "-z", "--untracked-files=all").split("\0")
-            changed, i = set(), 0
-            while i < len(status) and status[i]:
-                xy, path = status[i][:2], status[i][3:]
-                changed.add(path)
-                if "R" in xy or "C" in xy:      # the next field is the origin path
-                    i += 1
-                    changed.add(status[i])
-                i += 1
-            row = self.spawn_row(n, spawn)
-            base, dirty = (row or {}).get("base_head"), set((row or {}).get("base_dirty") or [])
+            row, root = self._baseline(n, spawn)
+            base, dirty = row.get("base_head"), set(row.get("base_dirty", ()))
+            changed = self._scope_status(root)
             note = ""
             if base:
-                if git(self.top, "merge-base", "--is-ancestor", base, "HEAD").returncode != 0:
-                    note = f"the brief's HEAD {base[:10]} is not an ancestor of HEAD (history rewritten): commits are not attributed"
-                else:
-                    changed |= {x for x in run("diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0") if x}
+                diff = self._review_git(root, "diff", "--name-only", "--no-renames", "-z", base, "HEAD")
+                prefix = "" if root == self.top else root.name + "/"
+                changed.update(prefix + x for x in diff.split("\0") if x)
             else:
                 note = "no lane baseline recorded for this increment's brief: commits made since the work began are not visible here"
         except Refusal as e:
@@ -1670,15 +2170,15 @@ class Cycle:
             else:
                 outside.append(p)
         out = ["scope: " + (f"{len(outside)} changed file(s) outside the row's files, each owing a reason in the "
-                            f"handback: {', '.join(outside[:8])}" if outside else
+                            f"handback: {', '.join(outside)}" if outside else
                             "attributable files within row" if siblings else
                             "every attributable changed file is one the row names")]
         if pre:
-            out.append(f"  not attributed — dirty before the brief was composed: {', '.join(pre[:6])}")
+            out.append(f"  not attributed — dirty before the brief was composed: {', '.join(pre)}")
         for m, paths in sibling.items():
             out.append(f"  same assignment — check increment {m}: {', '.join(paths)}")
         if other:
-            out.append(f"  not attributed — files another live lane names: {', '.join(other[:6])}")
+            out.append(f"  not attributed — files another live lane names: {', '.join(other)}")
         if note:
             out.append(f"  limit: {note}")
         return not note or bool(base), out
@@ -1720,28 +2220,47 @@ class Cycle:
         ledger holds a valid pass), the diff attributable to this worker against the
         row's files, and the acceptance items of its sheet as questions. The reviewer
         reads it as the author's claim and judges the evidence it names."""
-        rc, out = self.run_gate(n, log_dir, opts)
         options = opts or {}
         spawn = options.get("spawn", "")
-        row = self.spawn_row(n, spawn)
-        try:
-            current = self
-            if row and "precheck_basis" in row and "validate_group" not in options:
-                # A single check can run on a batch member. Never let a
-                # later amendment retroactively cover an out-of-lane edit.
-                current = Cycle(self.plan, self.unit_dir.name)
-                if current.validate_group(row.get("spawn_id", ""), row["increments"]) != row["precheck_basis"]:
-                    raise Refusal("assignment changed during precheck")
-            _, lines = current.scope(n, spawn)
-        except (Refusal, ValueError, OSError) as exc:
-            lines = [f"scope: NOT ESTABLISHED — {exc}. Reconcile the original assignment."]
+        current = self
+        grouped = "validate_group" in options
+
+        def validate(c):
+            if n not in c.order:
+                raise Refusal("assigned row no longer exists")
+            row, root = c._baseline(n, spawn)
+            if "precheck_basis" in row:
+                c.validate_group(row["spawn_id"], row["increments"])
+            return row, root, c.inc_blocks[n]
+
+        def refresh():
+            nonlocal current
+            current = None
+            fresh = Cycle(self.plan, self.unit_dir.name)
+            if validate(fresh) != expected:
+                raise Refusal("assignment changed during precheck")
+            current = fresh
+
+        # A bad assignment cannot justify starting an expensive gate. Check
+        # again between commands and before attributing the result. A grouped
+        # caller already checks every member, including on the way out.
+        if not grouped and (spawn or self.spawn_row(n)):
+            try:
+                expected = validate(self)
+            except (Refusal, ValueError, OSError) as exc:
+                return 1, [f"scope: NOT ESTABLISHED — {exc}. Reconcile the original assignment."]
+            options = dict(options, refresh_author=refresh)
+        rc, out = self.run_gate(n, log_dir, options)
+        if current is None:
+            return 1, out
+        _, lines = current.scope(n, spawn)
         out += lines
         if lines and lines[0].startswith("scope: NOT ESTABLISHED"):
             rc = max(rc, 1)
-        out += self.test_budget(n)
-        p = self.sheet_path(n)
+        out += current.test_budget(n)
+        p = current.sheet_path(n)
         if p.is_file():
-            items = self.sheet_items(self.sheet_text(n), "Acceptance")
+            items = current.sheet_items(current.sheet_text(n), "Acceptance")
             if items:
                 if "validate_group" in options:
                     out.append("handback with evidence per item for independent review:")
@@ -1767,7 +2286,7 @@ class Cycle:
             if self.unresolved_contract(n):
                 raise Refusal(f"increment {n}: resolve the contract before grouped precheck")
             if (n in held or (dispatch and n not in ready["GREEN"])
-                    or not all(self.satisfied(d, n) for d in self.deps[n])):
+                    or not all(self.satisfied(d, n, held) for d in self.deps[n])):
                 raise Refusal(f"increment {n}: held or prerequisites not met")
             for cmd in self.gate_commands(n)[0]:
                 self.gate_inputs(n, cmd)
@@ -1801,7 +2320,7 @@ class Cycle:
         """One binding for running a batch and for attributing a sibling's changes."""
         rows = [r for r in self.spawns if r.get("spawn_id") == spawn]
         if (len(rows) != 1 or rows[0].get("increments") != ids or not rows[0].get("precheck_basis")
-                or any(self.spawn_row(n) is not rows[0] for n in ids)):
+                or any(self._author(n, spawn) is not rows[0] for n in ids)):
             raise Refusal("name exactly the current grouped assignment in brief order")
         if self.group_basis(rows[0]) != rows[0]["precheck_basis"]:
             raise Refusal("grouped precheck inputs changed since dispatch")
@@ -1840,7 +2359,8 @@ class Cycle:
         """Retain a security obligation even when a later map no longer names it."""
         roles = ["reviewer"]
         explicit = any(r.get("security_path") or r.get("trust") or r.get("role") == "security"
-                       for r in self.assignments(n))
+                       or not isinstance(r.get("trust_by_increment", {}), dict)
+                       or n in r.get("trust_by_increment", {}) for r in self.assignments(n))
         # Either record already mandates the stronger review. A new trust
         # scan can add no obligation and must never remove an existing one.
         if explicit or any(r["increment"] == n and r["role"] == "security" for r in self.reviews):
@@ -1856,43 +2376,221 @@ class Cycle:
             roles.append("security")
         return roles
 
+    @staticmethod
+    def _review_git(root: Path, *args: str) -> str:
+        try:
+            result = git(root, "--no-replace-objects", "--literal-pathspecs", *args)
+        except OSError as exc:
+            raise Refusal(f"cannot run git {args[0]} in {root.name}") from exc
+        if result.returncode:
+            raise Refusal(f"git {args[0]} could not verify the review in {root.name}")
+        return result.stdout
+
+    def review_scope(self, n: str) -> tuple[Path, list[str]]:
+        """One checkout and its exact, tracked, checkout-relative files, or Refusal.
+        Landing can search unqualified history. A review cannot borrow that history
+        or substitute an approximate file token for its exact path."""
+        files = self.graph[self.order[n]][-1]
+        names = list(dict.fromkeys(self.gl.path_pieces(files)))
+        if not names:
+            raise Refusal("no exact review files in Files touched")
+        root = self._file_owner(names, review=True)
+        if n in self.committed and not self.qualified[n] <= self._histories[root]:
+            raise Refusal(f"the reviewed files and the landing do not share a checkout at {root.name}")
+        # A deletion is reviewable only where the approved row declares it.
+        deleted = set(self.gl.path_pieces(self.gl.fields(self.inc_blocks[n][1]).get("Files deleted", "")))
+        if stray := deleted.difference(names):
+            raise Refusal(f"Files deleted names a file not in Files touched: {min(stray)}")
+        paths, present = [], []
+        for name in names:
+            # Brackets, parentheses and $ are route names. git reads them
+            # literally, and glob characters stay refused.
+            if any(part in (".", "..", ".git") or not re.fullmatch(r"[\w.+@$()\[\]-]+", part)
+                   for part in name.split("/")):
+                raise Refusal(f"review needs an exact relative file: {name}")
+            path = self.top / name
+            rel = str(path.relative_to(root))
+            if name in deleted:
+                if path.is_symlink() or path.exists():
+                    raise Refusal(f"planned deletion still present: {name}")
+                if not self._review_git(root, "log", "-1", "--format=%H", "HEAD", "--", rel):
+                    raise Refusal(f"planned deletion of a file never tracked: {name}")
+            elif path.is_symlink() or not path.is_file():
+                raise Refusal(f"missing or linked review file: {name}")
+            else:
+                present.append(rel)
+            paths.append(rel)
+        tracked = self._review_git(root, "ls-files", "-z", "--", *paths)
+        if sorted(tracked.split("\0")[:-1]) != sorted(present):
+            raise Refusal("review needs exact tracked files without conflicts")
+        return root, paths
+
+    def review_candidate(self, n: str, rev: str) -> dict | None:
+        """Only a tree verified against the index at dispatch gets a pre-commit binding."""
+        if not self.governed(n) or self.phase[n] != "GREEN":
+            return None
+        try:
+            root, paths = self.review_scope(n)
+            tree = self._review_git(root, "rev-parse", "--verify", f"{rev}^{{tree}}").strip()
+        except Refusal:
+            # Unknown revisions can still be briefed, but cannot count as trees.
+            return None
+        if tree != rev:
+            return None
+        base = self._review_git(root, "rev-parse", "--verify", "HEAD").strip()
+        candidate = dict(base=base, root=self.rel(root), paths=sorted(paths))
+        if self._review_change(root, paths, rev, candidate, landed=False):
+            raise Refusal(f"increment {n}: reviewed tree differs from the index or working files")
+        return candidate
+
+    _pending_commit = object()  # a verified staged repair of a previously landed row
+
+    def _review_change(self, root: Path, paths: list[str], rev: str, candidate=None, *, landed=True):
+        """Check the exact branch commit or a staged tree bound by its independent brief."""
+        run = self._review_git
+        if not REVISION_RE.fullmatch(rev):
+            raise Refusal("not an exact revision")
+        staged = False
+        if candidate is None:
+            # Comparing the full merge base also rejects abbreviated IDs and tag objects.
+            if run(root, "merge-base", rev, "HEAD").strip() != rev:
+                raise Refusal("not an exact ancestor commit")
+        else:
+            base = candidate.get("base") if isinstance(candidate, dict) else None
+            if (not isinstance(base, str) or not REVISION_RE.fullmatch(base)
+                    or candidate.get("root") != self.rel(root) or candidate.get("paths") != sorted(paths)):
+                raise Refusal("reviewed checkout or paths changed")
+            head = run(root, "rev-parse", "--verify", "HEAD").strip()
+            staged = head == base and (not landed or run(root, "rev-parse", "HEAD^{tree}").strip() != rev)
+            if staged:
+                if run(root, "rev-parse", "--verify", f"{rev}^{{tree}}").strip() != rev:
+                    raise Refusal("not an exact staged tree")
+            elif rev not in run(root, "log", "--format=%T", "--ancestry-path", f"{base}..{head}").splitlines():
+                # A recheck can be issued on the same staged tree just after
+                # commit. Its dispatch base must itself still be on this branch.
+                if (run(root, "merge-base", base, head).strip() != base
+                        or run(root, "rev-parse", "--verify", f"{base}^{{tree}}").strip() != rev):
+                    raise Refusal("reviewed tree did not land on this branch")
+        # Before commit the entire index must be the proposed tree. Once it
+        # lands, unrelated changes need not invalidate these scoped paths.
+        comparisons = [("--cached", rev)]
+        if not staged:
+            comparisons.append((rev, "HEAD"))
+        scope = [] if staged else paths
+        for ends in comparisons:
+            diff = run(root, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z",
+                       "--ignore-submodules=none", *ends, "--", *scope)
+            if diff:
+                return diff.partition("\0")[0]
+        # Compare actual bytes too. Git diff alone trusts skip-worktree and
+        # assume-unchanged, and may apply a clean filter to different bytes.
+        tree = {}
+        for entry in run(root, "ls-tree", "-z", rev, "--", *paths).split("\0")[:-1]:
+            meta, path = entry.split("\t", 1)
+            tree[path] = meta
+        # A reviewed deletion is absent from both the revision and the disk.
+        present = [p for p in paths if os.path.lexists(root / p)]
+        if gone := [p for p in paths if p not in present and p in tree]:
+            return gone[0]
+        blobs = run(root, "hash-object", "--no-filters", "--", *present).splitlines() if present else []
+        if len(blobs) != len(present):
+            raise Refusal("cannot read all review files")
+        for path, blob in zip(present, blobs):
+            mode = "100755" if (root / path).stat().st_mode & stat.S_IXUSR else "100644"
+            if tree.get(path) != f"{mode} blob {blob}":
+                return path
+        return self._pending_commit if staged and landed else ""
+
+    def _review_round(self, n: str) -> tuple[dict, dict]:
+        """Resolve active requests by issue order and their replies by return order."""
+        # A late reply to a superseded request cannot reopen or close this round.
+        requests = {}
+        for row in self._once(self.assignments(n)):
+            role = row.get("role")
+            if role in ("reviewer", "security") and not row.get("direct") and n in row["increments"]:
+                if role == "reviewer":
+                    requests.pop("security", None)
+                requests[role] = row
+        # Keep verdict-only history readable where no such request was logged.
+        latest = {}
+        for row in self.reviews:
+            if row["increment"] != n:
+                continue
+            role = row["role"]
+            request = requests.get(role)
+            if request and (request.get("spawn_id") != row["spawn"]
+                            or request.get("review_revision") != row["revision"]):
+                continue
+            if role == "reviewer":
+                # Security must also return after the current reviewer.
+                latest.pop("security", None)
+            elif "reviewer" in requests and (not request or "reviewer" not in latest):
+                continue
+            latest[role] = row
+        return requests, latest
+
     def review_checks(self, n: str) -> dict:
         """In pass order, map each owed role to (hold reason, current outcome or None).
         Only a current block can contribute findings to a joint fix round."""
-        # record-review preserves verdict order in the batch record. Security
-        # must account for the latest review, including blocking findings.
-        latest = {}
-        for row in self.reviews:
-            if row["increment"] == n:
-                if row["role"] == "reviewer":
-                    latest.pop("security", None)
-                latest[row["role"]] = row
+        requests, latest = self._review_round(n)
         checks = {}
+        changes = {}
+        scope_error = None
+        if latest:
+            try:
+                root, paths = self.review_scope(n)
+            except Refusal as exc:
+                scope_error = str(exc)
         for role in self.review_roles(n):
             last = latest.get(role)
+            if role == "security" and "reviewer" in requests and role in requests:
+                if requests[role].get("review_revision") != requests["reviewer"].get("review_revision"):
+                    checks[role] = ("request security on the same revision as the latest reviewer", None)
+                    continue
+            if not last and role in requests:
+                checks[role] = (f"awaiting {role} outcome for {requests[role].get('spawn_id')} "
+                                "on the current review", None)
+                continue
             if not last:
                 checks[role] = (f"no recorded {role} outcome" +
                                 (" after the latest review" if role == "security" and "reviewer" in latest else ""), None)
                 continue
+            if scope_error is not None:
+                checks[role] = (f"cannot bind {role} to the reviewed files: {scope_error}", None)
+                continue
             rev = last["revision"]
-            paths = self.tokens.get(n, [])
-            diff = git(self.top, "diff", "--name-only", "-z", rev, "--", *paths)
-            if diff.returncode:
-                checks[role] = (f"the {role} outcome's revision {rev[:10]} cannot be read by git", None)
-            elif diff.stdout.strip("\0"):
+            trees = requests.get(role, {}).get("review_trees", {})
+            candidate = trees.get(n) if isinstance(trees, dict) else None
+            key = (rev, digest_json(candidate))
+            if key not in changes:
+                try:
+                    changes[key] = self._review_change(root, paths, rev, candidate, landed=n in self.committed)
+                except (Refusal, OSError):
+                    changes[key] = None
+            if changes[key] is None:
+                checks[role] = (f"the {role} outcome's revision {rev[:10]} cannot be verified in {root.name}", None)
+            elif changes[key] and changes[key] is not self._pending_commit:
+                changed = (root / changes[key]).relative_to(self.top)
                 checks[role] = (f"the {role} {last['verdict']} {rev[:10]}, and "
-                                f"{diff.stdout.split(chr(0))[0]} has changed since; review the change", None)
+                                f"{changed} has changed since; review the change", None)
+            elif len(self._dispatches(last["spawn"])) > 1:
+                checks[role] = (f"ambiguous {role} assignment {last['spawn']}. Request fresh review", None)
+            elif reason := self._stale_review(n, last):
+                checks[role] = (reason, None)
             elif last["verdict"] == "blocked":
                 checks[role] = (f"the last recorded {role} pass ({last['spawn']}) is blocked", last)
+            elif changes[key] is self._pending_commit:
+                checks[role] = ("reviewed repair is still staged", last)
             else:
                 checks[role] = ("", last)
         return checks
 
-    def review_queue(self) -> dict:
+    def review_queue(self, observed=None) -> dict:
         # A review may be recorded before the session commits. Acceptance is
         # evaluated only for landed rows. Neither operation schedules a worker.
         active = set(self.committed) | {r["increment"] for r in self.reviews}
-        return {n: self.review_checks(n) for n in sorted(active, key=self.order.get)
+        checks = {} if observed is None else observed
+        return {n: self._current_review(n, checks) for n in sorted(active, key=self.order.get)
                 if self.governed(n) and self.phase[n] == "GREEN"}
 
     def acceptance_holds(self, queue=None) -> list[str]:
@@ -1901,6 +2599,317 @@ class Cycle:
             queue = self.review_queue()
         return [f"increment {n}: {reason}" for n, checks in queue.items() if n in self.committed
                 for reason, _ in checks.values() if reason]
+
+    def _checked_requirements(self, sid, path, clean, trust, closing):
+        """One installed reader for sign-offs, evidence and §10 column ownership.
+        Declarations are still distinct from actual review and a fresh gate."""
+        reader = self.gl.ENGINE_PATH.with_name("spec-lint.py")
+        if not reader.is_file():
+            raise Refusal("need the installed spec-lint.py to check sign-offs")
+        rules = runpy.run_path(str(reader))
+        text = self.gl.mask_fences(clean)
+        meta = self.gl.sections(text).get(0, "")
+        try:
+            if len(lines := rules["SIGNOFF_RE"].findall(meta)) != 1:
+                raise Refusal("need one §0 Sign-offs line")
+            _, missing = rules["signed"](meta)
+            declarations = rules["trust_declarations"](meta)
+            if declarations not in ([], ["yes"], ["no"]):
+                raise Refusal("reconcile §0 Trust path declarations")
+            if trust and not rules["confirmed"](lines[0], "security"):
+                missing.append("security")
+            form = rules["scope_evidence"](path, text, self.top, closing)
+            if closing:
+                self._confirmations[sid] = form["confirmations"]
+            if ("tester" in missing and not trust and form["kinds_spec"] and form["kind"]
+                    and "test" not in form["kind"].values()):
+                missing.remove("tester")
+            if missing:
+                raise Refusal("missing applicable sign-offs: " + ", ".join(missing))
+            tests = self.gl.sections(clean).get(10, "")
+            return rules["scope_tests"](tests, self.gl.mask_fences(tests), closing)
+        except KeyError:
+            raise Refusal("spec-lint.py predates these scope checks. Reconcile this engine") from None
+        except ValueError as exc:
+            raise Refusal(f"{sid}: {exc}") from None
+
+    def _approved_inputs(self, sid, closing):
+        matches = list((self.plan.parent.parent / "specs").glob(sid + "-*.md"))
+        if len(matches) != 1 or matches[0].resolve() != matches[0]:
+            raise Refusal(f"{sid}: need a unique local spec")
+        path, = matches
+        raw = self.spec_text(path)
+        _, declared, trust, shared, sections = _design_index(self.gl, path, raw)
+        clean = self.gl.strip_comments(raw)
+        if closing and self.gl.spec_status(clean) == "draft":
+            raise Refusal(f"{sid}: still draft. Reconcile status against actual execution evidence")
+        if not declared or None in declared.values():
+            raise Refusal(f"{sid}: missing or duplicate contracts")
+        tests = self._checked_requirements(sid, path, clean, trust, closing)
+        return declared, digest_json([path.name, shared, sections, declared, tests.strip()])
+
+    def _spec_scope(self, spec, command, excluded, *, closing=False):
+        """Freeze requirements, not progress ticks. No command is read from the plant."""
+        if not re.fullmatch(r"SPEC-[0-9]{4}", spec) or (command is not None and not evidence_ref(command)):
+            raise Refusal("name SPEC-NNNN and an explicit, approved one-line integration command")
+        declared, identity = self._approved_inputs(spec, closing)
+        requirements = {spec: identity}
+        linked = set()
+        for n in self.order:
+            field = self.gl.fields(self.inc_blocks[n][1]).get("Spec contracts", "")
+            if spec in field:
+                if self.unresolved_contract(n) or not any(sid == spec for sid, _ in self.contract_refs(n)):
+                    raise Refusal(f"increment {n}: unresolved {spec} clause")
+                linked.add(n)
+        if not isinstance(excluded, dict) or any(
+                n not in linked or self.governed(n) or not isinstance(reason, str) or not evidence_ref(reason)
+                for n, reason in excluded.items()):
+            raise Refusal("only superseded historical rows may be excluded, each with a reason")
+        required = linked - excluded.keys()
+        pending = list(required)
+        while pending:
+            for dep in self.deps[pending.pop()]:
+                if dep not in required:
+                    required.add(dep)
+                    pending.append(dep)
+        if required.intersection(excluded):
+            raise Refusal("cannot exclude an active dependency")
+        rows, covered = {}, set()
+        for n in sorted(required, key=self.order.get):
+            phase = self.phase[n]
+            if not self.governed(n) or self.unresolved_contract(n):
+                raise Refusal(f"increment {n}: whole-spec scope requires governed, resolved RED/GREEN rows")
+            for sid, _ in self.contract_refs(n):
+                if sid not in requirements:
+                    requirements[sid] = self._approved_inputs(sid, closing)[1]
+            if phase == "GREEN":
+                covered.update(slug for sid, slug in self.contract_refs(n) if sid == spec)
+            elif not required.intersection(self.own_greens[n]):
+                raise Refusal(f"increment {n}: unowned RED")
+            rows[n] = dict(phase=phase, design=self.design_basis(n)[1],
+                           deps=self.deps[n], obligations=sorted(self.qualified[n]))
+        if not covered or covered != declared.keys():
+            raise Refusal(f"{spec}: GREEN coverage differs from original contracts: "
+                          + ", ".join(sorted(covered ^ declared.keys())))
+        return dict(schema="cypress.spec-scope/1", spec=spec, unit=self.unit_dir.name,
+                    plan=self.plan.name, floors=[self.design_floor, self.sheet_floor],
+                    requirements=requirements, landings=self._landings,
+                    gate_sha256=digest_json(command), rows=rows, excluded=excluded)
+
+    def start_spec(self, spec, approval, command, exclusions=()):
+        if command is None or not evidence_ref(approval):
+            raise Refusal("cite the existing authorization for this scope and integration gate")
+        excluded = {}
+        for entry in exclusions:
+            n, sep, reason = entry.partition("=")
+            if not sep or n in excluded:
+                raise Refusal("--exclude requires a distinct historical N=REASON")
+            excluded[n] = reason
+        scope = self._spec_scope(spec, command, excluded)
+        if (self.red or self.wrong or self.reviews or self.fails or self.not_run or
+                any(r.get("unit") == self.unit_dir.name and r.get("role") in
+                    ("implementer", "tester", "reviewer", "security") for r in self.spawns)):
+            raise Refusal("scope must precede implementation, tests and review. Use a fresh unit")
+        for n in scope["rows"]:
+            if reason := self.design_hold(n):
+                raise Refusal(f"increment {n}: {reason}")
+        path = self.unit_dir / "spec-scope.json"
+        scope["landings"] = self._landing_bases(scope["rows"])
+        # Serialize against both briefing and RED/tip writers. Take the
+        # spawn lock first, in the same order used for a governed issue.
+        log = self.plan.parent / "spawns.jsonl"
+        with log.open("ab") as guard:
+            fcntl.flock(guard, fcntl.LOCK_SH)
+            with self._publishing():
+                if read_utf8(log, self.rel(log)) != self._spawn_source:
+                    raise Refusal("assignments changed during approval. Reread the unit and retry")
+                publish_record(path, dict(approval=approval, scope=scope, digest=digest_json([approval, scope])))
+        return f"scope recorded: {spec} increments {', '.join(scope['rows'])} in {self.rel(path)}. No test run"
+
+    def checked_scope(self, spec=None, command=None):
+        """Check approval at issue and at close. Only the closing caller supplies a command."""
+        closing = spec is not None
+        path = self.unit_dir / "spec-scope.json"
+        if not closing and not path.exists() and not path.is_symlink():
+            return None
+        if path.resolve() != path or not path.is_file():
+            raise Refusal("missing approved scope. Establish it with start-spec before implementation")
+        try:
+            self._scope_source = read_utf8(path, self.rel(path))
+            record = json.loads(self._scope_source)
+            approval, saved = record["approval"], record["scope"]
+            if not evidence_ref(approval) or record["digest"] != digest_json([approval, saved]):
+                raise ValueError
+            excluded = saved["excluded"]
+            sid, gate = saved["spec"], saved["gate_sha256"]
+            if not isinstance(sid, str) or not isinstance(gate, str) or not re.fullmatch("[0-9a-f]{64}", gate):
+                raise ValueError
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise Refusal("invalid scope record. Recover the approved original") from None
+        scope = self._spec_scope(spec if closing else sid, command, excluded, closing=closing)
+        if not closing:
+            scope["gate_sha256"] = gate
+        if saved != scope:
+            raise Refusal("scope, obligations, plan, design or gate changed. Reconcile under fresh approval")
+        self._scope_digest = record["digest"]
+        return scope
+
+    def _tip_inputs(self, reasons):
+        """Check each owning checkout. The graph is control data, checked separately."""
+        heads = {}
+        for root in self._commit_roots():
+            if root not in self._histories:
+                if root != self.top or (root / ".git").exists():
+                    reasons.append(f"cannot establish a tested tip for {root.name}")
+                continue
+            heads[str(root)] = self._review_git(root, "rev-parse", "--verify", "HEAD").strip()
+            changed = self._scope_status(root, strict=True)
+            prefix = "" if root == self.top else root.name + "/"
+            flags = self._review_git(root, "ls-files", "-v", "-z")
+            changed.update(prefix + row[2:] for row in flags.split("\0") if row and row[0] != "H")
+            # An untracked independent checkout appears once in its parent.
+            # Check its files above/below in the checkout that owns them.
+            for path in sorted(changed):
+                if path.startswith("docs/graph/"):
+                    continue
+                if root == self.top and path.endswith("/") and self.top / path in self._histories:
+                    continue
+                reasons.append(f"{path}: dirty or hidden product input. Establish a clean tip before verification")
+                break
+        return heads
+
+    def _row_proof(self, rows, command, supplied, reasons):
+        """Only explicit CLI strings can become executable. Plan and ledger are evidence."""
+        declared = {}
+        for n, row in rows.items():
+            if row["phase"] != "GREEN" or "Gate" not in self.gl.fields(self.inc_blocks[n][1]):
+                continue
+            commands, nontest = self.gate_commands(n)
+            for cmd in commands:
+                declared.setdefault(cmd, []).append((n, nontest))
+        if command in supplied or len(set(supplied)) != len(supplied) or set(supplied) - declared.keys():
+            raise Refusal("--row-gate needs a distinct exact GREEN command other than --gate")
+        # The integration run covers an identical row once. Its failure
+        # must veto a prior row pass on every matching starting identity.
+        fresh = {cmd: cmd for cmd in (*supplied, command)}
+        runs, reused, final_bindings = [], [], []
+        ledger = self.unit_dir / "evidence.jsonl"
+        if not declared:
+            return [(command, False, [])], reused
+        raw = ledger_rows(ledger) if declared.keys() - fresh.keys() else []
+        try:
+            tree = tree_tokens(self.top)
+        except (Refusal, OSError, ValueError):
+            tree = None  # nested or unknown input set requires explicit execution
+        for cmd, needs in declared.items():
+            bindings = []
+            for n, nontest in needs:
+                try:
+                    if tree is None:
+                        raise Refusal("no reusable checkout identity")
+                    ident, env, inputs = self.gate_identity(n, cmd, tree)
+                    if cmd in fresh:
+                        bindings.append((ident, env, inputs, self.gate_scope(n)))
+                        continue
+                    verdict, why = ledger_verdict(ledger, {ident}, [], raw, gate_scope=self.gate_scope(n),
+                                                  required_proof="" if nontest else BEHAVIORAL_PROOF,
+                                                  complete=True)
+                except (Refusal, OSError, ValueError) as exc:
+                    verdict, why = "run", str(exc)
+                if cmd not in fresh and verdict != "reuse":
+                    reasons.append(f"increment {n}: {why}. Check `{cmd}` and authorize --row-gate if appropriate")
+                elif cmd not in fresh:
+                    reused.append((n, ident))
+            if cmd == command:
+                final_bindings = bindings
+            elif cmd in fresh:
+                runs.append((fresh[cmd], all(non for _, non in needs), bindings))
+        runs.append((command, False, final_bindings))
+        return runs, reused
+
+    def _completion(self, spec, command, row_gates):
+        scope = self.checked_scope(spec, command)
+        observed = {}
+        held, unruled, _, flight, *_ = self.state(checks=observed)
+        reasons = []
+        if unruled or self.not_run or self.fails:
+            reasons.append("resolve outstanding questions, tip omissions or failures in this unit")
+        evidence, reviewers = {}, {}
+        for n, row in scope["rows"].items():
+            why = held.get(n) or flight.get(n) or self.design_hold(n)
+            if not why and row["phase"] == "RED":
+                if self.test_owner(n) != "none" and (n not in self.recorded() or not self.tests.get(n)):
+                    why = "missing expected RED observation"
+                else:
+                    self.check_red_inputs(n)
+            elif not why:
+                if n not in self.committed:
+                    why = "GREEN has not landed"
+                else:
+                    checks = self._current_review(n, observed)
+                    why = next((msg for msg, _ in checks.values() if msg), "")
+                    if not why:
+                        for role, (_, verdict) in checks.items():
+                            matching = self._dispatches(verdict["spawn"])
+                            if (len(matching) != 1 or matching[0].get("unit") != self.unit_dir.name
+                                    or matching[0].get("role") != role or n not in matching[0].get("increments", [])
+                                    or matching[0].get("review_revision") != verdict["revision"]):
+                                reasons.append(f"increment {n}: missing or ambiguous {role} assignment")
+                        for sid, slug in self.contract_refs(n):
+                            reviewers.setdefault((sid, slug), set()).add(checks["reviewer"][1]["spawn"])
+                            reviewers.setdefault((sid, None), set()).add(checks["reviewer"][1]["spawn"])
+                        root, paths = self.review_scope(n)
+                        evidence[n] = (self.rel(root), paths, checks, self._review_inputs(n))
+            if why:
+                reasons.append(f"increment {n}: {why}")
+        # A Check receipt naming a different, otherwise valid reviewer
+        # cannot establish this obligation. Only bind in-scope contracts.
+        covered = {ref for n in scope["rows"] for ref in self.contract_refs(n)}
+        for sid, confirmations in self._confirmations.items():
+            for slug, spawn in confirmations:
+                if slug and (sid, slug) not in covered:
+                    continue
+                if spawn not in reviewers.get((sid, slug), ()):
+                    reasons.append(f"{sid}/{slug or 'declared values'}: no current accepted reviewer {spawn}")
+        heads = self._tip_inputs(reasons)
+        runs, reused = self._row_proof(scope["rows"], command, row_gates, reasons)
+        return reasons, digest_json([self._scope_digest, evidence, heads, reused]), len(evidence), runs, reused
+
+    def complete_spec(self, spec, command, timeout, row_gates=()):
+        """Revalidate scope and inputs around every authorized command."""
+        if timeout <= 0:
+            raise Refusal("positive --timeout in seconds required")
+        reasons, before, greens, runs, reused = self._completion(spec, command, row_gates)
+        if reasons:
+            print("\n".join(f"held: {why}" for why in reasons))
+            return 1
+        logs = self.unit_dir / "gates"
+        if logs.resolve() != logs:
+            raise Refusal("linked gates directory")
+        logs.mkdir(exist_ok=True)
+        for n, ident in reused:
+            print(f"increment {n}: reused complete gate {ident[:12]}")
+        for i, (cmd, nontest, bindings) in enumerate(runs, 1):
+            label = f"row-gate-{i}" if i < len(runs) else "integration"
+            res = run_logged(cmd, self.top, logs, label, timeout)
+            status, summary = gate_status(res, nontest, integration=True)
+            print(f"{label} {status}: {summary} — {self.rel(res['log'])}")
+            if status == "fail":
+                # Veto an older cached pass on the starting identity even
+                # when this explicit run failed while changing its inputs.
+                for ident, env, inputs, scope in bindings:
+                    record_evidence(self.unit_dir / "evidence.jsonl", ident, cmd, env, inputs,
+                                    "fail", "session", 0, gate_scope=scope)
+            if status != "pass":
+                return 1
+            fresh = Cycle(self.plan, self.unit_dir.name)
+            reasons, after, *_ = fresh._completion(spec, command, row_gates)
+            if reasons or before != after:
+                print("held: integration inputs or evidence changed during the gate", *reasons, sep="\n")
+                return 1
+        print(f"{spec}: {greens} governed GREEN(s) verified at this tip ({after[:12]}). "
+              "Follow-up pending. No status, sign-off or release permission granted.")
+        return 0
 
     def review_handoff(self, n: str, checks: dict, held: dict) -> str:
         """Next unresolved step, never a delivery claim or permission to edit."""
@@ -1915,10 +2924,41 @@ class Cycle:
         if causes:
             return ("one fix round for " + ", ".join(causes)
                     + " (classify, apply test-first and recovery limits, then recheck the change)")
+        if any(why for why, _ in checks.values()):
+            return "commit the reviewed candidate unchanged before acceptance"
         return ""
 
 
     # ---- writes ----------------------------------------------------------------
+    @contextmanager
+    def _publishing(self):
+        # Replacing a record changes its inode. Lock the stable directory
+        # and compare the bytes used by this decision after acquiring it.
+        self.unit_dir.mkdir(parents=True, exist_ok=True)
+        directory = os.open(self.unit_dir, os.O_RDONLY)
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX)
+            if self._current_record() != self._record_source:
+                raise Refusal("batch record changed during this decision. Reread the unit and retry")
+            yield
+        finally:
+            os.close(directory)
+
+    @contextmanager
+    def issuing(self, error):
+        """Used inside the brief ledger lock, after composition and before issue."""
+        try:
+            with self._publishing():
+                scope = self.unit_dir / "spec-scope.json"
+                current = read_utf8(scope, self.rel(scope)) if scope.is_file() else None
+                if (scope.is_symlink() or current != self._scope_source
+                        or read_utf8(self.plan, self.rel(self.plan)) != self._plan_source
+                        or any(read_utf8(p, self.rel(p)) != text for p, text in self.specs.items())):
+                    raise Refusal("scope, plan or specification changed during composition. Recheck cycle.py --next")
+                yield
+        except Refusal as exc:
+            raise error(str(exc)) from None
+
     def write_record(self):
         rows: list[tuple] = []
         rows += [(0, n, p, f"red {n} {s} {p}") for n, files in self.red.items() for p, s in files.items()]
@@ -1936,11 +2976,16 @@ class Cycle:
         rows += [(8, i, "", " ".join(["review", str(r["increment"]), r["spawn"], r["role"],
                                       r["revision"], r["verdict"], *r["causes"]]))
                  for i, r in enumerate(self.reviews)]
+        rows += [(9, n, spawn, f"review-input {n} {spawn} {fingerprint}")
+                 for (n, spawn), fingerprint in self.review_inputs.items()]
         text = "\n".join([HEADER] + [r[3] for r in sorted(rows, key=lambda r: (r[0], self.gl.inc_key(r[1]) if isinstance(r[1], str) else (r[1],), r[2]))]) + "\n"
-        self.unit_dir.mkdir(parents=True, exist_ok=True)
-        tmp = self.record_path.with_name(f".{self.record_path.name}.tmp")
-        tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, self.record_path)
+        with self._publishing():
+            with tempfile.NamedTemporaryFile(dir=self.unit_dir, prefix=".batch-record.",
+                                             mode="w", encoding="utf-8", delete_on_close=False) as tmp:
+                tmp.write(text)
+                tmp.flush()
+                os.replace(tmp.name, self.record_path)
+            self._record_source = text
 
     def record_red(self, n: str, files: list[str], tests: list[str], wrong: str | None, ruling: str | None) -> str:
         shown = self.rel(self.plan)
@@ -1954,12 +2999,14 @@ class Cycle:
                 raise Refusal(f"{rec}: --wrong records no files and no test ids")
             if not wrong.strip():
                 raise Refusal(f"{rec}: --wrong needs the reason")
+            if n in self.recorded():
+                raise Refusal("cannot discard an observed RED with --wrong. Replace it with --ruling")
             self.red.pop(n, None)
             self.tests.pop(n, None)
             self.wrong[n] = " ".join(wrong.split())
             self.write_record()
             return f"recorded: increment {n} — the RED failed for the wrong reason, in {rec}"
-        if not files or not tests:
+        if not files or not any(t.strip() for t in tests):
             raise Refusal(f"{rec}: record-red needs at least one --file and one --test")
         new: dict[str, str] = {}
         for f in files:
@@ -1972,15 +3019,16 @@ class Cycle:
                 raise Refusal(f"{f}: no such file")
             new[rp] = sha256(p)
         old = self.red.get(n, {})
-        if old and old != new:
-            if not ruling:
-                raise Refusal(f"{rec}: increment {n} already has RED hashes that differ; a re-record "
+        test_ids = {" ".join(t.split()) for t in tests if t.strip()}
+        if old and (old != new or self.tests.get(n) != test_ids):
+            if not ruling or not evidence_ref(ruling) or len(ruling.split()) != 1:
+                raise Refusal(f"{rec}: increment {n} already has RED hashes or test IDs that differ; a re-record "
                               f"after a ruling names it with --ruling RID")
             for p, s in old.items():
-                if new.get(p) != s:
+                if new.get(p) != s or self.tests.get(n) != test_ids:
                     self.ruled.add((ruling, n, s, p))
         self.red[n] = new
-        self.tests[n] = {" ".join(t.split()) for t in tests if t.strip()}
+        self.tests[n] = test_ids
         self.wrong.pop(n, None)
         self.write_record()
         return f"recorded: increment {n} — {len(new)} file(s), {len(self.tests[n])} test id(s) in {rec}"
@@ -2030,23 +3078,39 @@ class Cycle:
             raise Refusal("record-review --spawn is one spawn id, without spaces")
         if n not in self.order or not self.governed(n):
             raise Refusal(f"increment {n}: not governed by the plan's design readiness floor")
-        rows = [r for r in self.spawns if r.get("spawn_id") == spawn and r.get("unit") == self.unit_dir.name
-                and isinstance(r.get("increments"), list) and n in r["increments"]
-                and r.get("role") in ("reviewer", "security") and r.get("review_revision") == revision]
+        rows = [r for r in self.assignments(n) if r.get("spawn_id") == spawn and not r.get("direct")
+                and n in r["increments"] and r.get("role") in ("reviewer", "security")
+                and r.get("review_revision") == revision]
         if not rows:
             raise Refusal(f"{spawn}: no matching independent review brief for increment {n}, this unit and revision")
+        if len(self._dispatches(spawn)) != 1:
+            raise Refusal(f"{spawn}: ambiguous historical id. Reconcile and request a fresh independent review")
         if any(r["increment"] == n and r["spawn"] == spawn for r in self.reviews):
             raise Refusal(f"{spawn}: outcome already recorded for increment {n}")
         if not REVISION_RE.fullmatch(revision) or (verdict == "blocked") != bool(causes) \
                 or not all(CAUSE_RE.fullmatch(c) for c in causes):
             raise Refusal("record-review needs a 40/64 hex revision and stable ORIGIN:KEY causes only for blocked")
+        trees = rows[0].get("review_trees", {})
+        if verdict == "accepted" and isinstance(trees, dict) and n in trees:
+            root, paths = self.review_scope(n)
+            if self._review_change(root, paths, revision, trees[n], landed=False):
+                raise Refusal(f"{spawn}: reviewed tree changed since dispatch. Request fresh review")
+        if verdict == "accepted" and (fingerprint := self._review_inputs(n)):
+            supplied = rows[0].get("review_inputs", {})
+            # Older briefs with no observed RED have no digest to bind.
+            # Persist the empty basis so any later observation stales them.
+            observed = any(r in self.red and n in owners for r, owners in self.own_greens.items())
+            if not isinstance(supplied, dict) or (n in supplied or observed) and supplied.get(n) != fingerprint:
+                raise Refusal(f"{spawn}: RED evidence changed or unbound since dispatch. Request fresh review")
+            self.review_inputs[n, spawn] = fingerprint
         self.reviews.append(dict(increment=n, spawn=spawn, role=rows[-1]["role"], revision=revision,
                                  verdict=verdict, causes=sorted(set(causes))))
         self.write_record()
         return f"recorded: {rows[-1]['role']} {verdict} for increment {n} ({spawn})"
 
 
-BEHAVIORAL_PROOF = "behavioral-test:v1"
+BEHAVIORAL_PROOF = "behavioral-test:v4"  # v3 accepted conflicting totals and lost prefixed failures
+NONTEST_PROOF = "non-test:v1"
 GATE_ENV = "cycle gate (ignored files and installed dependencies are not in the tree identity)"
 
 
@@ -2142,7 +3206,7 @@ def ledger_rows(path: Path) -> list:
 
 
 def ledger_verdict(path: Path, idents: set, not_by: list, raw: list | None = None,
-                   *, required_proof: str = "", gate_scope: list[str] | None = None) -> tuple[str, str]:
+                   *, required_proof: str = "", gate_scope: list[str] | None = None, complete=False) -> tuple[str, str]:
     """(`reuse`|`run`, the reason) for a check identity: every doubt answers `run`
     (`verify.reuse`): no record, a malformed ledger, external state, a recorded failure,
     no usable role, missing proof, or stale."""
@@ -2151,14 +3215,19 @@ def ledger_verdict(path: Path, idents: set, not_by: list, raw: list | None = Non
     rows = []
     for r in raw:
         try:
-            if (not isinstance(r, dict) or not isinstance(r.get("id"), str)
-                    or not isinstance(r.get("by"), str)):
+            if (not isinstance(r, dict)
+                    or not all(isinstance(r.get(k), str) and r[k].strip() for k in ("id", "command", "env", "by"))
+                    or not re.fullmatch(r"[a-f0-9]{64}", r["id"])
+                    or not isinstance(r.get("inputs"), list) or not r["inputs"]
+                    or not all(isinstance(p, str) and p for p in r["inputs"])
+                    or type(r.get("external")) is not bool or type(r.get("fresh_for")) is not int
+                    or r.get("result") not in ("pass", "fail")):
                 raise ValueError
-            if r.get("id") in idents:
-                r["_at"] = datetime.datetime.fromisoformat(r["at"])
-                if r["_at"].tzinfo is None:
-                    raise ValueError
-                rows.append(r)
+            at = datetime.datetime.fromisoformat(r["at"])
+            if at.tzinfo is None:
+                raise ValueError
+            if r["id"] in idents:
+                rows.append(r | {"_at": at})
         except (ValueError, KeyError, TypeError):
             return "run", f"the ledger {path.name} holds a malformed record; nothing is reused from it"
     tag = (rows[0]["id"] if rows else next(iter(idents), "none"))[:12]
@@ -2180,13 +3249,20 @@ def ledger_verdict(path: Path, idents: set, not_by: list, raw: list | None = Non
         if not usable:
             return "run", f"only row-scoped passes are available. Check the original gate ({tag})"
     else:
-        usable = [r for r in usable if r.get("gate_scope") == gate_scope]
+        # A legacy proof can hide earlier component failures even if this
+        # declaration now allows a non-test gate. Keep its failure veto above.
+        usable = [r for r in usable if r.get("gate_scope") == gate_scope
+                  and r.get("proof") in (NONTEST_PROOF, BEHAVIORAL_PROOF)]
         if not usable:
             return "run", f"no matching pass for this plan, unit and increment ({tag})"
     if required_proof:
         usable = [r for r in usable if r.get("proof") == required_proof]
         if not usable:
             return "run", f"no eligible result demonstrates required test execution ({tag})"
+    if complete:
+        usable = [r for r in usable if r.get("complete") is True]
+        if not usable:
+            return "run", f"no pass establishes complete execution ({tag})"
     r = max(usable, key=lambda x: x["_at"])
     age = (datetime.datetime.now(datetime.timezone.utc) - r["_at"]).total_seconds()
     if age < 0:
@@ -2201,7 +3277,7 @@ def ledger_verdict(path: Path, idents: set, not_by: list, raw: list | None = Non
 
 def record_evidence(path: Path, ident: str, command: str, env: str, inputs: list, result: str,
                     by: str, fresh_for: int, external: bool = False, *, proof: str = "",
-                    gate_scope: list[str] | None = None) -> None:
+                    gate_scope: list[str] | None = None, complete=False) -> None:
     import datetime
     rec = dict(id=ident, command=command, env=env, inputs=inputs, result=result, by=by,
                fresh_for=fresh_for, external=external,
@@ -2210,6 +3286,8 @@ def record_evidence(path: Path, ident: str, command: str, env: str, inputs: list
         rec["proof"] = proof
     if gate_scope is not None:
         rec["gate_scope"] = gate_scope
+        if complete:
+            rec["complete"] = True
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -2247,8 +3325,189 @@ this file points at it. -->
 
 FAIL_RE = re.compile(r"^(FAILED|ERROR) (\S+)(?: - (.*))?$")
 MVN_RE = re.compile(r"^\[ERROR\]\s+(\S+)\s.*?<<< (FAILURE|ERROR)!")
-SUMMARY_RE = re.compile(r"passed|failed|skipped|error|no tests ran|collected 0 items|Tests run:|Tests:|^ok\s|^FAIL\s|"
-                        r"^Ran \d+ tests?|^OK\b|^FAILED \(|no tests to run|No tests found|no test files|Interrupted|KeyboardInterrupt")
+PARTIAL_SUITE = re.compile(
+    r"\b(?:[1-9]\d*\s+(?:skipped|pending|todo|deselected|xfailed)|skipped[:=]\s*[1-9]\d*)\b", re.I)
+
+
+# A Go package line needs both its package and the runner's timing/cache
+# field. "ok done" and TAP's "ok 1 ... # SKIP" establish no Go execution.
+GO_RE = re.compile(r"^ok\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\))(?:\s+.*)?$")
+RAN_RE = re.compile(r"^Ran (\d+) tests?(?: in [\d.]+s)?$")
+OK_RE = re.compile(r"^OK(?: \(([^)]*)\))?$")
+INTERRUPT_RE = re.compile(r"\b(?:KeyboardInterrupt|Interrupted)\b")
+PY_COUNT = r"(\d+) (passed|failed|skipped|errors?|deselected|xfailed|xpassed|warnings?|reruns?|subtests? passed)"
+# pytest -q omits the '=' border. Require a whole timed summary in that case.
+PY_SUMMARY = re.compile(rf"(?:=+ )?{PY_COUNT}(?:, {PY_COUNT})*"
+                        r"(?: in [\d.]+s(?: \([\d:]+\))?)?(?: =+)?$")
+MVN_COUNTS = re.compile(r"Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)")
+GRADLE_COUNTS = re.compile(r"(\d+) tests? completed(?:, (\d+) failed)?(?:, (\d+) skipped)?$")
+JS_COUNTS = re.compile(r"(?:Tests:\s+(.*?(\d+) total)|Tests\s+(\d+ (?:passed|failed|skipped|todo|expected fail)\b.*\((\d+)\)))$")
+RUST_COUNTS = re.compile(
+    r"test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; "
+    r"\d+ measured; (\d+) filtered out; finished in [\d.]+s$")
+
+
+# CI wrappers can prefix a component's own output while returning the last
+# suite's exit status. Retain explicit negative evidence even without counts.
+# Each alternative is the shape of a whole runner summary, never a failure word
+# near a marker: ordinary log lines in a passing suite must not veto it.
+_ITEM = r"\d+ [a-z]+(?: [a-z]+)?"           # "2 passed", "1 expected fail"
+_TIMED = r" in [\d.]+s(?: \([\d:]+\))?"
+_BAD = r"[1-9]\d* (?:failed|errors?)"
+FAILED_SUITE = re.compile(
+    rf"(?:^|\s)Test(?:s| Suites):\s+(?:{_ITEM}, )*[1-9]\d* failed(?:,|\s*$)"              # Jest
+    rf"|(?:^|\s)Test(?:s| Files)\s+(?:{_ITEM} \| )*[1-9]\d* failed\s*(?:\||\(\d+\))"       # Vitest
+    rf"|(?:^|\s)={{2,}} (?:{_ITEM}, )*{_BAD}(?:, {_ITEM})*(?:{_TIMED})? ={{2,}}"            # pytest
+    rf"|(?:^|\s)(?:{_ITEM}, )*{_BAD}(?:, {_ITEM})*{_TIMED}\s*$"                             # pytest -q
+    r"|(?:^|\s)FAILED \((?:failures|errors|unexpected successes)="                           # unittest
+    r"|(?:^|\s)(?:FAILED|ERROR) [^\s:]+\.\w+::\S+")
+
+
+class GateEvidence:
+    """One bounded reader for the full log. Display truncation never decides a verdict."""
+    def __init__(self):
+        import collections
+        self.found = collections.deque(maxlen=8)
+        self.executed = self.bad = 0
+        self.pending = None
+        self.empty = None       # first line of a target that had nothing to run
+        self.adverse = {}
+
+    def add(self, line, number):
+        line = line.strip()
+        if not line:
+            return
+        if INTERRUPT_RE.search(line):
+            self.adverse.setdefault("interrupted", number)
+        if re.search(r"no tests ran|collected 0 items|no tests to run|No tests found", line):
+            self.adverse.setdefault("no-tests", number)
+        if PARTIAL_SUITE.search(line):
+            self.adverse.setdefault("incomplete", number)
+        if re.match(r"^\?\s+\S+\s+\[no test files\]", line):
+            self.empty = self.empty or number
+        if (re.match(r"^(?:FAILED \(|FAIL(?:\s|$))", line) or MVN_RE.match(line)
+                or ("failed" in line or "error" in line or "FAILED" in line or "ERROR" in line)
+                and FAILED_SUITE.search(line)):
+            self.adverse.setdefault("fail", number)
+
+        # unittest's count and final verdict are separate, adjacent nonblank
+        # lines. Associate skips with that suite only, even inside a wrapper.
+        if self.pending is not None:
+            total, start = self.pending
+            self.pending = None
+            if ok := OK_RE.fullmatch(line):
+                skipped = re.search(r"skipped=(\d+)", ok[1] or "")
+                count = int(skipped[1]) if skipped else 0
+                self.count(f"{total} ran" + (f", {count} skipped" if skipped else ""), total - count, 0, start)
+                return
+            if not line.startswith("FAILED ("):
+                self.adverse.setdefault("unfinished", start)
+        if match := RAN_RE.fullmatch(line):
+            self.pending = (int(match[1]), number)
+        elif GO_RE.fullmatch(line):
+            self.count("go test: ok", int("no test" not in line), 0, number)
+        elif match := MVN_COUNTS.search(line):
+            total, failures, errors, skipped = map(int, match.groups())
+            self.count(match[0], total - skipped, failures + errors, number)
+        elif match := GRADLE_COUNTS.fullmatch(line):
+            total, failures, skipped = map(int, match.groups("0"))
+            self.count(line, total - skipped, failures, number)
+        elif match := RUST_COUNTS.fullmatch(line):
+            passed, failed, ignored, filtered = map(int, match.groups()[1:])
+            if ignored or filtered:
+                self.adverse.setdefault("incomplete", number)
+            label = f"Rust: {passed} passed, {failed} failed"
+            if match[1] == "ok" and not (passed or failed or ignored or filtered):
+                self.found.append(label)        # an empty doc-test or bin target
+                self.empty = self.empty or number
+            else:
+                self.count(label, passed + failed, failed or int(match[1] == "FAILED"), number)
+        elif match := JS_COUNTS.fullmatch(line):
+            pairs = re.findall(r"(\d+) (passed|failed|skipped|todo|pending|expected fail)\b", line)
+            counts = {k: int(v) for v, k in pairs}
+            if len(counts) != len(pairs) or sum(counts.values()) != int(match[2] or match[4]):
+                self.adverse.setdefault("unfinished", number)
+            failed = counts.get("failed", 0)
+            ran = counts.get("passed", 0) + failed + counts.get("expected fail", 0)
+            self.count(match[1] or match[3], ran, failed, number)
+        elif ((" in " in line or (line.startswith("=") and line.endswith("=")))
+              and PY_SUMMARY.fullmatch(line)):
+            counts = {k.rstrip("s"): int(v) for v, k in re.findall(PY_COUNT, line)}
+            executed = sum(counts.get(key, 0) for key in ("passed", "failed", "xfailed", "xpassed"))
+            self.count(line.strip("= ").split(" in ", 1)[0], executed,
+                       counts.get("failed", 0) + counts.get("error", 0), number)
+
+    def count(self, label, ran, bad, number):
+        self.found.append(label)
+        self.executed += max(0, ran)
+        self.bad += bad
+        if bad:
+            self.adverse.setdefault("fail", number)
+        if ran <= 0:
+            self.adverse.setdefault("incomplete", number)
+        if ran < 0:
+            self.adverse.setdefault("unfinished", number)
+
+    def result(self):
+        if self.pending is not None:
+            self.adverse.setdefault("unfinished", self.pending[1])
+        # Empty targets are harmless beside tests that ran, not on their own.
+        if self.empty and not self.executed:
+            self.adverse.setdefault("incomplete", self.empty)
+        return dict(counts="; ".join(self.found) or "counts not read",
+                    executed=self.executed if self.found else None, bad=self.bad or int("fail" in self.adverse),
+                    recognized=bool(self.found), none="no-tests" in self.adverse, adverse=self.adverse)
+
+
+
+def _gate_process(cmd, cwd, fh, timeout):
+    """The driver owns its separate process group until it reaps the shell."""
+    import signal
+    import threading
+
+    proc = None
+    interrupted = None
+    saved = {}
+
+    def stop():
+        if proc is not None and proc.returncode is None:
+            try:
+                if hasattr(os, "killpg"):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                else:
+                    proc.kill()
+            except ProcessLookupError:
+                pass  # the shell exited before cancellation
+
+    def cancel(signum, _frame):
+        nonlocal interrupted
+        interrupted = signum
+        stop()
+
+    timed_out = False
+    try:
+        # Cover the window between spawning the child and receiving its PID.
+        if threading.current_thread() is threading.main_thread():
+            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                if signal.getsignal(sig) != signal.SIG_IGN:
+                    saved[sig] = signal.signal(sig, cancel)
+        proc = subprocess.Popen(cmd, shell=True, cwd=str(cwd), stdout=fh, stderr=subprocess.STDOUT,
+                                start_new_session=hasattr(os, "killpg"))
+        if interrupted:
+            stop()
+        try:
+            rc = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            stop()
+            rc = proc.wait()
+    finally:
+        for sig, previous in saved.items():
+            signal.signal(sig, previous)
+    if interrupted:
+        print("cycle: gate interrupted. No result recorded", file=sys.stderr)
+        raise SystemExit(128 + interrupted)
+    return rc, timed_out
 
 
 def run_logged(cmd: str, cwd: Path, log_dir: Path, stem: str, timeout: int, cap: int = 20) -> dict:
@@ -2258,7 +3517,6 @@ def run_logged(cmd: str, cwd: Path, log_dir: Path, stem: str, timeout: int, cap:
     their total. Memory stays bounded however much the command prints. A timeout kills
     the whole process group."""
     import datetime as _dt
-    import signal
     import collections
     stamp = _dt.datetime.now().strftime("%Y%m%dT%H%M%S")
     k = 0
@@ -2269,27 +3527,16 @@ def run_logged(cmd: str, cwd: Path, log_dir: Path, stem: str, timeout: int, cap:
             break
         except FileExistsError:
             k += 1
-    timed_out = False
     with fh:
-        proc = subprocess.Popen(cmd, shell=True, cwd=str(cwd), stdout=fh, stderr=subprocess.STDOUT,
-                                start_new_session=hasattr(os, "killpg"))
-        try:
-            rc = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            try:
-                os.killpg(proc.pid, signal.SIGKILL) if hasattr(os, "killpg") else proc.kill()
-            except OSError:
-                proc.kill()
-            rc = proc.wait()
-    summary, tail, failures, total = collections.deque(maxlen=60), collections.deque(maxlen=8), [], 0
+        rc, timed_out = _gate_process(cmd, cwd, fh, timeout)
+    tail, failures, total = collections.deque(maxlen=8), [], 0
+    evidence = GateEvidence()
     with open(log, encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            line = line.rstrip("\n")
+        for number, line in enumerate(fh, 1):
+            line = re.sub(r"\x1b\[[0-9;]*m", "", line.rstrip("\n"))
             if line.strip():
                 tail.append(line)
-            if SUMMARY_RE.search(line):
-                summary.append(line)
+            evidence.add(line, number)
             m, v = FAIL_RE.match(line), MVN_RE.match(line)
             if m or v:
                 total += 1
@@ -2302,83 +3549,41 @@ def run_logged(cmd: str, cwd: Path, log_dir: Path, stem: str, timeout: int, cap:
                         failures.append(f"{'assertion' if v.group(2) == 'FAILURE' else 'error'}: {v.group(1)}")
     if not failures:
         failures = ["(no test summary read; the last lines of the log follow)"] + list(tail)
-    return dict(rc=rc, timed_out=timed_out, log=log, summary="\n".join(summary), failures=failures,
-                failure_total=total or len(failures))
+    return dict(rc=rc, timed_out=timed_out, log=log, evidence=evidence.result(),
+                failures=failures, failure_total=total or len(failures))
 
 
 def gate_read(text: str) -> dict:
-    """What a test runner's summary lines establish: the counts as printed, how many
-    tests executed (None when no recognized summary), and the failures and errors
-    reported. Recognized: pytest, unittest, JUnit/Maven/Gradle, Jest/Vitest, go test.
-    Anything else is `recognized: False`, never guessed."""
-    found, executed, bad, recognized = [], 0, 0, False
-    text = re.sub(r"\x1b\[[0-9;]*m", "", text)   # colour codes split the words matched below
-    m = re.findall(r"(\d+) (passed|failed|skipped|errors?|deselected|xfailed|xpassed)", text)
-    if re.search(r"=+ .*(passed|failed|error|no tests ran|skipped|deselected).* =+", text) or re.search(r"no tests ran|collected 0 items", text):
-        recognized = True
-        c = {}
-        for num, kind in m[-5:]:
-            c[kind.rstrip("s") if kind.startswith("error") else kind] = int(num)
-        found.append(", ".join(f"{a} {b}" for a, b in m[-5:]))
-        executed += c.get("passed", 0) + c.get("failed", 0) + c.get("xfailed", 0) + c.get("xpassed", 0)
-        bad += c.get("failed", 0) + c.get("error", 0)
-    mv = re.findall(r"Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)", text)
-    if mv:
-        t = [int(x) for x in mv[-1]]
-        recognized = True
-        found.append(f"{t[0]} run, {t[1]} failures, {t[2]} errors, {t[3]} skipped")
-        executed += t[0] - t[3]
-        bad += t[1] + t[2]
-    js = re.search(r"Tests:\s+(.*?\d+ total)", text)
-    if js:
-        recognized = True
-        found.append(js.group(1))
-        n = {k: int(v) for v, k in re.findall(r"(\d+) (passed|failed)", js.group(1))}
-        executed += n.get("passed", 0) + n.get("failed", 0)
-        bad += n.get("failed", 0)
-    vt = re.findall(r"^\s*Tests\s+(\d+ (?:passed|failed|skipped|todo)\b.*\(\d+\))\s*$", text, re.M)
-    if vt:
-        recognized = True
-        found.append(vt[-1])
-        n = {k: int(v) for v, k in re.findall(r"(\d+) (passed|failed)", vt[-1])}
-        executed += n.get("passed", 0) + n.get("failed", 0)
-        bad += n.get("failed", 0)
-    ut = re.findall(r"^Ran (\d+) tests?", text, re.M)
-    if ut:
-        recognized = True
-        sk = re.search(r"skipped=(\d+)", text)
-        found.append(f"{ut[-1]} ran" + (f", {sk.group(1)} skipped" if sk else ""))
-        executed += int(ut[-1]) - (int(sk.group(1)) if sk else 0)
-        bad += 1 if re.search(r"^FAILED \(", text, re.M) else 0
-    go = re.findall(r"^(ok|FAIL)\s+(\S+)(.*)$", text, re.M)
-    if go:
-        recognized = True
-        found.append("go test: " + ", ".join(k for k, _p, _r in go[:3]))
-        executed += sum(1 for k, _p, r in go if k == "ok" and "no test files" not in r)
-        bad += sum(1 for k, _p, _r in go if k == "FAIL")
-    return dict(counts="; ".join(x for x in found if x) or "counts not read",
-                executed=executed if recognized else None, bad=bad, recognized=recognized,
-                none=bool(re.search(r"no tests ran|collected 0 items|no tests to run|No tests found", text)))
+    """Read captured text with the same rules as a streamed gate log."""
+    reader = GateEvidence()
+    for number, line in enumerate(text.splitlines(), 1):
+        reader.add(re.sub(r"\x1b\[[0-9;]*m", "", line), number)
+    return reader.result()
 
 
-def gate_status(res: dict, nontest: bool) -> tuple[str, str]:
+def gate_status(res: dict, nontest: bool, *, integration=False) -> tuple[str, str]:
     """(status, summary): `pass` (a test run shown to execute, or a declared non-test
     gate that exited 0), `fail`, `interrupted`, `timeout`, `no-tests` (a runner collected nothing),
-    or `not-demonstrated` (exit 0 but no test execution shown). Only the first two
-    are recorded as evidence."""
-    r = gate_read(res["summary"])
+    `incomplete` (a skipped or empty component at integration) or `not-demonstrated`
+    (exit 0 but no test execution shown). Only pass and fail can enter the ledger."""
+    r = res.get("evidence") or gate_read(res["summary"])
     if res["timed_out"]:
         return "timeout", f"killed at the timeout; no result; {r['counts']}"
-    if res["rc"] < 0 or res["rc"] in (130, 137, 143) or re.search(r"Interrupted|KeyboardInterrupt", res["summary"]):
+    adverse = r["adverse"]
+    if "interrupted" in adverse or res["rc"] < 0 or res["rc"] in (130, 137, 143):
         return "interrupted", f"interrupted or incomplete; {r['counts']}"
     if res["rc"] != 0:
         return "fail", r["counts"]
-    if r["bad"]:
-        return "fail", f"exit 0 yet failures or errors were reported; {r['counts']}"
+    if "fail" in adverse:
+        return "fail", f"exit 0 yet failures or errors were reported at log line {adverse['fail']}"
     if nontest:
         return "pass", r["counts"] if r["recognized"] else "non-test gate"
-    if r["none"] or (r["recognized"] and r["executed"] == 0 and "no tests" in r["counts"]):
+    if "unfinished" in adverse:
+        return "incomplete", f"missing verdict or inconsistent counts at log line {adverse['unfinished']}"
+    if "no-tests" in adverse:
         return "no-tests", r["counts"]
+    if integration and "incomplete" in adverse:
+        return "incomplete", f"skipped or empty component at log line {adverse['incomplete']}"
     if r["executed"]:
         return "pass", r["counts"]
     return "not-demonstrated", r["counts"] if r["recognized"] else "counts not read"
@@ -2466,13 +3671,15 @@ def evidence_main(argv: list[str]) -> int:
         plan = Path(a.plan)
         if "/" in a.unit or a.unit in ("", ".", ".."):
             raise Refusal(f"--unit {a.unit!r}: one directory name under the plan's directory")
+        if not a.command.strip():
+            raise Refusal("--command cannot be blank")
         if a.action == "record" and not a.env.strip():
             raise Refusal("record needs --env: what the result depends on outside its inputs")
         if a.env and not a.env.strip():
             raise Refusal("--env cannot be blank")
         top = HERE.parent.parent.resolve()
         for name in a.input:
-            if Path(name).is_absolute() or ".." in Path(name).parts:
+            if not name or Path(name).is_absolute() or ".." in Path(name).parts:
                 raise Refusal(f"evidence input {name}: give a path relative to the plant root")
         inputs = list(a.input)
         # Compare all candidate environments against one observation of the checkout.
@@ -2519,10 +3726,27 @@ def main(argv: list[str]) -> int:
     if argv and argv[0] == "test-size":
         return test_size_main(argv[1:])
     cmd = argv[0] if argv and argv[0] in ("record-red", "record-tip", "record-design", "record-review",
-                                          "sheet", "gate", "precheck") else None
+                                          "sheet", "gate", "precheck", "lanes", "close-lane",
+                                          "start-spec", "complete-spec") else None
     ap = argparse.ArgumentParser(prog=f"cycle.py{' ' + cmd if cmd else ''}", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    if cmd == "record-red":
+    if cmd in ("start-spec", "complete-spec"):
+        ap.add_argument("spec", help="one whole SPEC-NNNN, including its original obligations")
+        ap.add_argument("--gate", required=True, help="authorized integration test command, explicit on both calls")
+        if cmd == "start-spec":
+            ap.add_argument("--approval", required=True, help="reference to approval of the scope and gate")
+            ap.add_argument("--exclude", action="append", default=[], metavar="N=REASON",
+                            help="superseded historical row only, never a current dependency or contract")
+        else:
+            ap.add_argument("--timeout", type=int, default=1800)
+            ap.add_argument("--row-gate", action="append", default=[], metavar="COMMAND",
+                            help="explicitly run this distinct declared GREEN gate once before integration. Repeatable")
+    elif cmd == "close-lane":
+        ap.add_argument("increment")
+        ap.add_argument("--assignment", required=True, help="exact reservation key printed by lanes")
+        ap.add_argument("--outcome", required=True, choices=["returned", "cancelled", "superseded"])
+        ap.add_argument("--evidence", required=True, help="reference proving that this writer stopped")
+    elif cmd == "record-red":
         ap.add_argument("increment")
         ap.add_argument("--file", action="append", default=[])
         ap.add_argument("--test", action="append", default=[])
@@ -2569,6 +3793,17 @@ def main(argv: list[str]) -> int:
         cyc = Cycle(Path(args.plan), args.unit)
         if hasattr(args, "increment"):
             args.increment = ",".join(cyc.gl.canonical_inc(i) for i in args.increment.split(","))
+        if cmd == "lanes":
+            print("\n".join(cyc.lanes()) or "no outstanding assignments")
+            return 0
+        if cmd == "close-lane":
+            print(cyc.close_lane(args.increment, args.assignment, args.outcome, args.evidence))
+            return 0
+        if cmd == "start-spec":
+            print(cyc.start_spec(args.spec, args.approval, args.gate, args.exclude))
+            return 0
+        if cmd == "complete-spec":
+            return cyc.complete_spec(args.spec, args.gate, args.timeout, args.row_gate)
         if cmd == "record-red":
             print(cyc.record_red(args.increment, args.file, args.test, args.wrong, args.ruling))
             return 0
@@ -2599,7 +3834,7 @@ def main(argv: list[str]) -> int:
             return 0
         lines, rc = cyc.report(accepted_only=getattr(args, "accepted", False),
                                show_next=getattr(args, "next", False))
-    except Refusal as e:
+    except (Refusal, OSError, UnicodeError) as e:
         print(f"cycle: {e}", file=sys.stderr)
         return 2
     print("\n".join(lines))

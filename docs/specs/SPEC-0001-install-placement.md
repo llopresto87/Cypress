@@ -304,7 +304,7 @@ jurisdiction undecided.
 - **Then:** the write passes through one of four named operations —
   `place_file`, `place_generated`, `place_if_missing`, `place_state`
 - **And:** no adapter has a private placement path
-- **Except:** 13 writes into the target are authored rather than placed, and are
+- **Except:** 14 writes into the target are authored rather than placed, and are
   recorded here because a contract with unnamed exceptions is a contract that is
   simply false. `record_instruction_migration` (4) moves a symlink off the note
   path, moves a HARD LINK off it for the same reason — `cat >` and `>>` write
@@ -316,9 +316,9 @@ jurisdiction undecided.
   an append. `place_kernel` (4) backs up the sibling kernel, removes it, lays a
   relative project-local link by hand — `place_file` cannot express a link that
   points inside the target rather than into the seed — and falls back to `cp`
-  where the filesystem refused the link. `fill_plant_facts` (1) rewrites
-  `docs/graph/index.md` in place through an embedded python heredoc, because the
-  plant's facts are merged into a file the plant owns rather than copied over it.
+  where the filesystem refused the link. `fill_plant_facts` (2) stages
+  a merge into the plant’s index and saves the previous contents before
+  replacing an existing file. A fresh index has no owner edits to save.
   `ensure_dir` (1) creates a destination directory before a placer writes into
   it — the one write every placer depends on, and a directory rather than
   content, but a write into the target all the same. It was invisible twice
@@ -416,6 +416,9 @@ jurisdiction undecided.
 - **When:** `tools/graft-audit.py` runs over the plant
 - **Then:** the backup classifies as identical, delta, customized, generated, or
   a named exclusion — never `UNMAPPED`
+- **And:** `FACTS-FILLED` applies to an existing index only when replaying
+  the plant facts edit on its backup gives the exact current bytes. A
+  changed body or changed declaration still raises a knowledge overwrite.
 - **And:** an unclassifiable backup makes the audit exit non-zero rather than
   report "clean"
 
@@ -3604,3 +3607,4 @@ only version surface it has, and it moves with each entry here.
 - 2026-12-21 — a harvest correction. Added KEPT_KERNEL_PAIR_STAYS_TWO_FILES
   (K10), seen red first: over a plant with two real, diverged kernel files,
   `install.sh --keep-diverged` kept one and replaced the other with a symlink.
+- 2026-12-26. Record the backup and staged edit for plant facts. Require one intact backup per replacement.

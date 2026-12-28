@@ -138,6 +138,9 @@ def parse(text: str, where="<frontmatter>"):
         key, _, value = line.partition(":")
         key, value = key.strip(), value.strip()
         meta.occurrences.setdefault(key, []).append((lineno, value))
+        # A comment on the plant map header leaves its indented entries open.
+        if key == "plant" and value.startswith("#"):
+            value = ""
         if value:
             meta[key] = scalar(value)
             current = nest = None

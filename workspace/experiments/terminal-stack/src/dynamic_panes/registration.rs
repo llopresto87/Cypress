@@ -29,7 +29,7 @@ pub(super) use preferences::{
 pub(super) use reader_prefs::ReaderPrefs;
 #[cfg(unix)]
 pub(crate) use registry::{exec_registered, EXEC_ARG};
-pub(super) use registry::{Registration, Registry, SavedIdentity};
+pub(super) use registry::{folder_still_there, Registration, Registry, SavedIdentity};
 pub(super) use topology::{
     sanitize_title, LayoutChanges, LayoutEdit, LayoutRevision, SavedConsole, SavedLayout,
     MAX_SAVED_CONSOLES, MAX_TITLE_CHARS,

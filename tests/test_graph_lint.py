@@ -716,6 +716,28 @@ class StatusAndPlantTests(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("missing `plant:` block", r.stderr)
 
+    def test_plant_map_survives_comments_and_blank_lines(self):
+        front = self.PLANT.replace("plant:\n", "plant:  # owner settings\n")
+        front = front.replace("  deliverable_language", "\n  # languages\n  deliverable_language")
+        graph = self._graph(index_front=front, grown_marker=True)
+        lint = run_lint(graph)
+        self.assertEqual(lint.returncode, 0, lint.stderr)
+        r = run_lint(graph, "--plan-json=read the index")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["plant"], dict(environment_class="ephemeral-test",
+                         commit_attribution="none", deliverable_language="en", comment_language="en"))
+
+    def test_plant_list_and_number_facts_are_declared(self):
+        front = self.PLANT.replace("deliverable_language: en", "deliverable_language: [it, en]")
+        front = front.replace("comment_language: en", "comment_language: 1")
+        self.assertNotEqual(front, self.PLANT)
+        graph = self._graph(index_front=front, grown_marker=True)
+        lint = run_lint(graph)
+        self.assertEqual(lint.returncode, 0, lint.stderr)
+        plan = json.loads(run_lint(graph, "--plan-json=read the index").stdout)
+        self.assertEqual(plan["plant"]["deliverable_language"], "[it, en]")
+        self.assertEqual(plan["plant"]["comment_language"], "1")
+
     def test_plant_commented_placeholder_is_not_declared(self):
         # Rule 14: a placeholder followed by an inline YAML comment is still a
         # placeholder, so a grown plant FAILS on it (reviewer increment 4, FIX-2).
@@ -3388,6 +3410,29 @@ class RoleAdaptationRoutingTests(_TmpCase):
         self.assertIn("subsystem.ledger", load_section(routes[ENTICING_TASKS[-1]][0]))
         self.assertAbsentFromRoutes(routes)
 
+    def test_malformed_candidate_cannot_stand_in_for_the_role(self):
+        """A misplaced adaptation must not decide which dependencies the role has."""
+        self.put("agents", "04-tester.md", frontmatter_with(
+            node_md("agent.tester", "agent"), "name: tester", "always_loads:",
+            "  - skill.review", "  - protocol.verify#2"), listed=False)
+        self.put("skills", "review.md", node_md(
+            "skill.review", "skill", requires=["protocol.verify"]), listed=False)
+        self.put("protocols", "verify.md", node_md("protocol.verify", "protocol")
+                 + "\n## 2. Checks\nRun the checks.\n", listed=False)
+        args = ("--plan-json=skill.review", "--role", "tester")
+        before = run_plant_tool(self.plant, *args)
+        self.assertEqual(before.returncode, 0, before.stderr)
+        self.assertEqual([e["id"] for e in json.loads(before.stdout)["load"]], ["protocol.verify"])
+        self.put("agents", "00-delta.md", adaptation_md(
+            "agent.delta", kind="agent", extra=("name: tester", "always_loads: [protocol.verify]")))
+        after = run_plant_tool(self.plant, *args)
+        self.assertEqual(after.returncode, 0, after.stderr)
+        self.assertEqual(after.stdout, before.stdout)
+        r = subprocess.run([sys.executable, "docs/graph/agent_compose.py", "--role", "tester", "--text"],
+                           cwd=self.plant, capture_output=True, text=True, timeout=60)
+        self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+        self.assertIn("00-delta.md: role adaptation", r.stderr)
+
     def test_incoming_edges_to_an_adaptation_are_lint_errors(self):
         """ROLE_ADAPTATION_IS_NEVER_ROUTED: `requires`, `composes` and an agent's
         `always_loads` naming the adaptation, whole or by `#3` / `#slug`, are
@@ -3509,6 +3554,15 @@ class PartialAlwaysLoadsTests(_TmpCase):
                        else {e["id"] for e in json.loads(r.stdout)["load"]})
                 self.assertNotIn("skill.review", ids, "a whole-node entry is the prompt's")
                 self.assertIn("protocol.verify", ids, "a sections entry leaves the rest routable")
+
+        # When the name is ambiguous no single prompt is known to have been
+        # composed. File order cannot decide which part of LOAD goes away.
+        other = frontmatter_with(node_md("agent.checker", "agent"),
+                                 "name: tester", "always_loads: [protocol.verify]")
+        (plant / "docs/graph/agents/00-checker.md").write_text(other, encoding="utf-8")
+        r = run_plant_tool(plant, "--plan", task, "--role", "tester")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(load_section(r.stdout), plain)
 
 
 if __name__ == "__main__":

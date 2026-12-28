@@ -426,28 +426,15 @@ def check_deviation(n: Node, errs: list) -> None:
         errs.append(f"{n.id}: deviation missing {', '.join(sorted(missing))}")
 
 
-def plant_block(text: str) -> dict:
-    """The `key: value` pairs of index.md's `plant:` frontmatter block, as
-    written less any inline `# comment` tail, as YAML reads it; empty when
-    there is no frontmatter or no block. `plant:` is a
-    nested map the frontmatter subset stores as an empty list marker, and its
-    indented lines are not list items, so the block is read by line rather
-    than through parse_frontmatter."""
-    if not text.startswith("---\n"):
+def plant_block(meta: dict) -> dict:
+    """Read the same nested map for lint and both plan views."""
+    block = meta.get("plant")
+    if not isinstance(block, dict):
         return {}
-    block = {}
-    in_block = False
-    for line in text[4:text.find("\n---\n")].split("\n"):
-        if re.match(r"^plant:\s*$", line):
-            in_block = True
-            continue
-        if in_block:
-            if not line.startswith(" "):
-                break
-            k, _, v = line.strip().partition(":")
-            if k:
-                block[k.strip()] = re.sub(r"(^|\s)#.*$", "", v).strip()
-    return block
+    # The reader types lists and integers; a fact is the owner's text.
+    text = {k: "[%s]" % ", ".join(map(str, v)) if isinstance(v, list) and v else str(v)
+            for k, v in block.items() if v != []}
+    return {k: re.sub(r"(^|\s)#.*$", "", v).strip() for k, v in text.items()}
 
 
 def _unfilled(value: str) -> bool:
@@ -463,7 +450,11 @@ def plant_facts():
     block is rule 14's finding, not the plan's."""
     if not INDEX.exists():
         return None
-    block = plant_block(INDEX.read_text(encoding="utf-8"))
+    try:
+        meta, _ = parse_frontmatter(INDEX.read_text(encoding="utf-8"), INDEX)
+    except LintError:
+        return None
+    block = plant_block(meta)
     if not all(block.get(k) and not _unfilled(block[k]) for k in PLANT_KEYS):
         return None
     return {k: block[k] for k in PLANT_KEYS}
@@ -502,7 +493,7 @@ def check_plant_block(errs: list, warns: list) -> None:
         warns.append("index.md: coverage record present but index.md reads grown: false; "
                      "set it, or say why it stays")
     sink = errs if grown else warns
-    block = plant_block(text)
+    block = plant_block(meta)
     if not block:
         sink.append("index.md: missing `plant:` block (environment_class, commit_attribution, "
                     "deliverable_language, comment_language) — the owner-declared facts")
@@ -1091,6 +1082,8 @@ def _split_terms(text: str, keep_path_segments: bool = False) -> tuple:
     """
     whole, frag = set(), set()
     for w in re.findall(r"[a-z0-9_/*.-]+", text.lower()):
+        # Match the task reader's sentence boundary without splitting paths.
+        w = w.rstrip(".")
         cleaned = w.strip("_")
         if len(cleaned) >= 3 and cleaned not in STOPWORDS:
             whole.add(cleaned)
@@ -1818,9 +1811,12 @@ def plan(nodes: list, task: str, role: str = "") -> tuple:
     the nodes its `always_loads:` names: the worker's system prompt carries
     them (SPEC-0005 PLAN_ROLE_LEAVES_OUT_THE_ROLES_OWN_PROMPT)."""
     loaded, not_loaded, notices = resolve(nodes, task)
-    agent = next((n for n in nodes if n.meta.get("kind") == "agent"
-                  and n.meta.get("name") == role), None) if role else None
-    if agent is not None:
+    # Only a unique charter establishes what the prompt already carries.
+    # An adaptation cannot supply a charter, even if it claims an agent name.
+    matches = [n for n in nodes if n.meta.get("kind") == "agent"
+               and n.meta.get("name") == role and not is_adaptation_candidate(n.meta)] if role else []
+    if len(matches) == 1:
+        agent = matches[0]
         own = {agent.id, *agent.get_list("always_loads")}
         loaded = [(n, how) for n, how in loaded if n.id not in own]
     total = sum(n.meta.get("est_tokens", 0) for n, _ in loaded)

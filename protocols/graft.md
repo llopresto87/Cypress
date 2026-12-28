@@ -318,7 +318,7 @@ allowed, so a plant that arranges its own directories with links is not refused
 for doing so.
 
 **What the writer does not cover.** Five paths reach the filesystem without
-`place_file`, and **three of them replace bytes with no backup**, so
+`place_file`, and **two of them replace bytes with no backup**, so
 `find <plant> -name '*.bak-*'` does not account for every byte a run replaced:
 
 - `place_state` writes `.cypress/seed.json` and `.cypress/recreated-nodes.txt`,
@@ -328,18 +328,17 @@ for doing so.
   the graph engines (`graph-lint.py`, `spec-lint.py`, `grill-lint.py`). It only
   ever **adds**, so there is nothing to back up and nothing M7 asks of it.
   Their fast-forward is Phase 3's engine reconciliation.
-- `fill_plant_facts` rewrites `docs/graph/index.md` in place, with no backup:
-  **a write into a plant-owned file**, the same file the territory list above
-  declares the plant's. It is *bounded in content*: it fills placeholder
-  `plant:` values and adds a missing key in the template's own words, and every
-  value the plant declared stays. It is *bounded in frequency*: it writes only
-  when the rendered frontmatter differs from what is on disk, so a run that
-  changes nothing touches nothing. Neither bound makes it recoverable from a
-  backup. `graft.gate.rootstock` has no `.bak` to read, so
-  `git -C <plant> diff <baseline> -- docs/graph/index.md` against the baseline
-  commit (*Reversibility*, (d)) is the only thing that sees the write. Read
-  that diff before ratifying; *Reversibility* (b) 5 covers a plant whose
-  `index.md` the baseline could not commit.
+- `fill_plant_facts` rewrites `docs/graph/index.md` in place and saves the
+  bytes it replaces itself, as `index.md.bak-<stamp>`: **a write into a
+  plant-owned file**, the same file the territory list above declares the
+  plant's. It is *bounded in content*: it fills placeholder `plant:` values and
+  adds a missing key in the template's own words; every declared value and
+  every line it does not recognise stays byte for byte, and a map too ambiguous
+  to edit is left as it is and named in the output. It is *bounded in
+  frequency*: it writes, and backs up, only when the result differs from what
+  is on disk. `graft-audit.py` answers that backup `FACTS-FILLED` when the fill
+  alone accounts for the change. Read `git -C <plant> diff <baseline> --
+  docs/graph/index.md` before ratifying.
 - `record_instruction_migration` creates and appends to
   `docs/graph/plans/adopted-instructions.md` with shell redirection. It guards
   the create on `! -e`, which is **false for a dangling symlink**, so it treats
@@ -756,6 +755,27 @@ alone cannot tell you whether it applies retroactively.
 - `migrate` shows the status, date and companions that would move and the
   pointer left behind. Confirm the date really applies to the status.
   Inspect every diff. The tool withholds the digest while any record blocks.
+  Also check the proposed §0 floors against new and reopened work, including
+  lettered IDs. Confirm every proposed `Legacy increments:` entry against
+  the historical plan. Exclude new or reopened rows before approval. Never
+  grant an exemption by number alone. Reject an invalid active phase.
+  Preserve old whole-spec scope records. If their landing bases are missing,
+  reconcile prior work with the owner and start a fresh unit.
+  A status repair follows the unique canonical spec into its index. Audit
+  missing evidence separately before promoting a draft.
+  For Claude Code, approve the change from `Read|Skill` to `Read|Skill|Bash`
+  only on the seed's own compact recovery hook. Preserve local settings.
+  Reconcile customized or shared hook groups by hand and check a fresh session.
+
+Check `assignments` in the JSON report for repeated spawn IDs and old task
+references. Review the numbered occurrences against handbacks and current
+writers with `cycle.py lanes --unit U` after adoption. Use `close-lane` only
+on the exact assignment shown to have ended (`delegation.lanes`). Preserve
+raw logs. Reconcile collisions before attribution with
+`python3 docs/graph/brief.py --reconcile ID --evidence REF [--plan P]`, issue
+fresh identities for new work and request fresh review when binding is
+uncertain. Record unresolved
+items in the handoff. A workflow pass cannot settle them or certify delivery.
 
 After ratification, first try the exact proposal on a checkpointed copy.
 Apply it to the quiet target only if its fresh review produces the same digest.
@@ -1508,7 +1528,7 @@ files against the ledger and the record, after every remedy has run.
 | Gate | Asserts | Command | On failure | Class |
 |---|---|---|---|---|
 | `graft.gate.backups` | every file `place_file` replaced is recoverable from a timestamped sibling. It does **not** assert that the backup set accounts for every byte the run destroyed: *The installer is the hand that applies it* names the writers that replace with no backup | `tools/graft-audit.py <plant> <seed> --date=<this run's stamp>` classifies every fresh `.bak` and refuses a vacuous audit (zero for the named date while others exist); the totality property (M7) is proven seed-side by `tests/test-install-placement.sh` over a *discovered* destination set, whose sole exception is `is_installer_state()` and whose scope is stated with it | BLOCK: ratify only an upgrade whose replaced files are all found; file a no-backup replacement by any writer outside those named there as an installer defect | soft |
-| `graft.gate.rootstock` | the rootstock line held: every plant-authored fact survived, and each write into plant-authored material was value-preserving and ratified | the same audit's *knowledge overwrite* count over `docs/graph/`, plus `git -C <plant> diff --name-status <baseline>` scoped to non-machinery paths, which reads the same whether or not the checkpoints since were committed (tracked files only, on purpose; stray files are what grow's `--ignored -uall` form finds), plus `git -C <plant> diff <baseline> -- docs/graph/index.md` by name, for the reason *The installer is the hand that applies it* gives (a path the baseline could not commit, such as an ignored graph, is *Reversibility* (b) 5). New blank forms under `plans/` are expected and are no breach: `docs/graph/plans/sessions/_session-record.template.md` (the memory migration) and `docs/graph/plans/_harvest-candidates.template.md`, each placed by the scaffold walk | BLOCK: restore from the backup or the baseline commit and re-reconcile | soft |
+| `graft.gate.rootstock` | the rootstock line held: every plant-authored fact survived, and each write into plant-authored material was value-preserving and ratified | the same audit's *knowledge overwrite* count over `docs/graph/`, plus `git -C <plant> diff --name-status <baseline>` scoped to non-machinery paths, which reads the same whether or not the checkpoints since were committed (tracked files only, on purpose; stray files are what grow's `--ignored -uall` form finds), plus `git -C <plant> diff <baseline> -- docs/graph/index.md` by name, for the reason *The installer is the hand that applies it* gives (a path the baseline could not commit, such as an ignored graph, has only the installer's `index.md.bak-<stamp>`). New blank forms under `plans/` are expected and are no breach: `docs/graph/plans/sessions/_session-record.template.md` (the memory migration) and `docs/graph/plans/_harvest-candidates.template.md`, each placed by the scaffold walk | BLOCK: restore from the backup or the baseline commit and re-reconcile | soft |
 | `graft.gate.customization` | no plant divergence was buried by a blind fast-forward | `tools/graft-audit.py <plant> <seed> --date=<this run's stamp> --base=<the base Phase 1 printed, tagged or inferred> --tokens=<plant tokens> --engine=<plant>/docs/graph/graph-lint.py:<seed>/templates/knowledge-graph/graph-lint.py --engine=<plant>/docs/graph/spec-lint.py:<seed>/templates/knowledge-graph/spec-lint.py --engine=<plant>/docs/graph/grill-lint.py:<seed>/templates/knowledge-graph/grill-lint.py`, one pair per engine | BLOCK: re-integrate each hit into the FF'd file as a holistic MERGE, or ratify it explicitly | soft |
 | `graft.gate.kernel` | every kernel destination this plant carries holds the seed's `core/AGENTS.md` body | the same audit's kernel-currency check gates the exit code, but it reads exactly two files, `<plant>/AGENTS.md` and `<plant>/CLAUDE.md`. In compose mode (the stamp's `kernel_mode: compose`) AGENTS.md is the plant's hub and is not compared, and CLAUDE.md is compared after its `@AGENTS.md` line and the blank line. A plant whose stamp lists `github-copilot` has a third, and the audit is silent on it: add `cmp <plant>/.github/copilot-instructions.md <seed>/core/AGENTS.md` | BLOCK: see *When a gate blocks* | soft |
 | `graft.gate.schema` | the plant's `_schema.md` still describes the machinery this graft installed | the same audit's node-schema line | report: it does **not** gate the exit code, so read the line; the remedy is a ratified MERGE (Phase 3) | detective |
@@ -1692,6 +1712,10 @@ find <plant> -name '*.bak-<date>-??????' | sort
 mv <path>.bak-<date>-<time> <path>
 ```
 
+`index.md`'s backup holds the bytes of the file the path resolved to: where
+`index.md` is a link, `cp` the backup over it instead of `mv`, then delete the
+backup.
+
 Order matters on a multi-adapter plant. Restore `docs/graph/` first (it is the
 one home, and the tool-dir trees are projections of it), then the adapter
 trees, then the kernel **last**, and restore **both** kernel backups, the real
@@ -1709,7 +1733,7 @@ files, explicitly.
 of these. The list is complete for the installer's writers as they stand, and a
 writer added later can extend it. It lists what an unwind cannot reach, which
 is wider than what has no backup: items 2 and 3 have a `.bak` and are still out
-of reach, and items 1, 4 and 5 have none, so they are within reach only through
+of reach, and items 1 and 4 have none, so they are within reach only through
 the baseline commit, where their path is tracked. Read the two questions
 separately, because the backup scan answers only one of them:
 
@@ -1747,17 +1771,6 @@ separately, because the backup scan answers only one of them:
    tracked the baseline commit holds both facts, and
    `git checkout <baseline> -- <sibling>` restores the object; an untracked
    sibling leaves no record.
-5. **The `plant:` block of `docs/graph/index.md` as it stood before the run,
-   where the baseline could not commit it.** `fill_plant_facts` rewrites that
-   frontmatter in place and takes no backup, so there is no sibling for step
-   (a) to `mv` back and nothing for the backup scan in (c) to report. The
-   baseline commit carries the file whenever it is tracked, dirty or not, and
-   then the loss is nominal: `git diff <baseline>` shows the change and
-   `git checkout <baseline>` undoes it. On a plant whose graph its ignore rules
-   cover, or whose steward refused the baseline, there is no committed version
-   to diff against, and the pre-run block is both **unrecoverable and
-   invisible**, which is the worse half. The defence is procedural and belongs
-   before the run: copy `docs/graph/index.md` beside the install log first.
 
 **(c) Verify the restore.** The same standard every other gate meets: a restore
 is done when the graph routes and the audit agrees, not when `mv` exits 0.
@@ -1936,7 +1949,7 @@ State the summary in the chat, and record a provenance entry in the plant's own
 
 ## Installer side-effects this graft produced (each needs an owner, not just a mention)
 - Adopted instructions: <n> unstruck row(s) in docs/graph/plans/adopted-instructions.md → docs-librarian; kernel backups with no row: <paths, or none>
-- Unbacked write to docs/graph/index.md: <git diff against the baseline of the `plant:` block, or "unchanged">; where the baseline could not commit it, pre-run copy captured: <yes / no — and if no, say so plainly>
+- Plant facts write to docs/graph/index.md: <git diff against the baseline of the `plant:` block, or "unchanged">; backup: <index.md.bak-<stamp>, or none because nothing changed>
 - Backups by date: <date — count, one line per run>; owner's retention call: <dates kept, until when / dates removed by name / not yet asked>
 - Destination symlinks the installer moved aside: <path → .bak-, or none>
 - Re-created nodes: <path> — deliberate deletion re-applied / ratified (N-A where the installer did not treat the target as a prior install: it prints no notice)

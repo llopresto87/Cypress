@@ -98,7 +98,6 @@ SEED_TREES = (
     ("templates", "templates", "*"),
 )
 LEGAL_TREE = ("legal-corpus", "legal/corpus", "*")
-LEGAL_TOOL = "legal-lint.py"
 # The cores predate the Codex wiring. Their seed blobs alone do not prove
 # the Codex destinations existed at the base.
 CODEX_SHARED_HOOKS = {rel for rel, src in graft_audit.ADAPTER_MACHINERY.items()
@@ -222,9 +221,7 @@ def machinery(plant: Path, seed: Path, stamp: dict) -> dict:
         pairs[f"{GRAPH_HOME}/{golden}"] = golden
     for skill in sorted((seed / "skills").glob("*/SKILL.md")):
         pairs[f"{GRAPH_HOME}/skills/{skill.parent.name}.md"] = skill.relative_to(seed).as_posix()
-    tools = dict(graft_audit.DELIVERED_TOOLS)
-    if not legal:
-        tools.pop(LEGAL_TOOL, None)
+    tools = graft_audit.delivered_tools(stamp)
     tools.update({e: f"templates/knowledge-graph/{e}" for e in graft_audit.ENGINE_FILES})
     for name, src in tools.items():
         if (seed / src).is_file():
@@ -245,6 +242,8 @@ def machinery(plant: Path, seed: Path, stamp: dict) -> dict:
     codex = ("codex" in str(stamp.get("tools") or "").split()
              or next(graft_audit.codex_agent_files(plant), None) is not None)
     for rel in KERNEL_FILES + tuple(graft_audit.ADAPTER_MACHINERY):
+        if rel == "AGENTS.md" and stamp.get("kernel_mode") == "compose":
+            continue  # the plant's hub has no seed counterpart
         if rel.endswith("/cypress-kernel.md") and stamp.get("kernel_mode") != "compose":
             continue
         if rel.startswith(".codex/") and not codex:
@@ -449,6 +448,18 @@ def main() -> int:
         if rel in CODEX_SHARED_HOOKS and CODEX_HOOK_CONFIG not in tree:
             b_oid = None
         plant_text = lambda: pf.read_text(errors="replace") if p_oid else ""
+        if rel == "CLAUDE.md" and stamp.get("kernel_mode") == "compose" and p_oid:
+            # The installer generates the import. Compare only the bytes
+            # after that exact prefix with the raw kernel in Git.
+            body = graft_audit.kernel_body(pf.read_bytes(), stamp)
+            p_oid = blobs.of_bytes(body)
+            plant_text = lambda: body.decode(errors="replace")
+            if p_oid not in (b_oid, s_oid) and base_dir is None:
+                # A previous partial graft may have advanced the stamp while
+                # keeping a pristine older body. Only exact seed blobs qualify.
+                history = git(seed, "rev-list", "--objects", "HEAD", "--", src) or ""
+                if f"{p_oid} {src}" in history.splitlines():
+                    b_oid = p_oid
         if rel == graft_audit.CODEX_HOOKS and p_oid:
             canonical = graft_audit.canonical_codex_hooks(plant_text())
             p_oid = blobs.of_bytes(canonical.encode())

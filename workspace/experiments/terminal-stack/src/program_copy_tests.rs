@@ -89,3 +89,18 @@ fn a_deferred_copy_keeps_its_source_and_is_dropped_once_the_copy_epoch_moves() {
     assert_eq!(window.due(t0 + 500 * MS, epoch + 1), None, "a cancelled copy fell due later");
     assert_eq!(window.deadline(), None, "a cancelled copy left a deadline to arm");
 }
+
+#[test]
+fn a_timeout_that_fires_early_is_added_again_for_the_held_copy() {
+    let t0 = Instant::now();
+    let armed = std::cell::Cell::default();
+    let mut window = RateWindow::default();
+    window.offer(t0, 'C', "A".into(), 0);
+    window.offer(t0 + 50 * MS, 'C', "B".into(), 0);
+    assert_eq!(window.wake_wait(t0 + 50 * MS, &armed), Some(200 * MS));
+    assert_eq!(window.wake_wait(t0 + 60 * MS, &armed), None, "a second timeout was added");
+    // The timeout fires a millisecond before the deadline: nothing is due yet.
+    armed.set(false);
+    assert_eq!(window.due(t0 + 249 * MS, 0), None);
+    assert_eq!(window.wake_wait(t0 + 249 * MS, &armed), Some(MS), "the held copy was stranded");
+}

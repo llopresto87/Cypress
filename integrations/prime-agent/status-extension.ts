@@ -114,7 +114,7 @@ async function runCore(pi: ExtensionAPI, s: Snap, source: string): Promise<strin
 // of each session, so the next one starts after it.
 type Held = { text: Promise<string | undefined>; depth: number | undefined };
 const held = new Map<string, Held>();
-const seen = new Set<string>();
+const seen = new Map<string, number | undefined>();
 const tail = new Map<string, Promise<unknown>>();
 // A session with no readable id has no slot. Its own prompt gets one core run
 // per plant for the life of this module, derived from that event alone.
@@ -130,7 +130,7 @@ function reset(pi: ExtensionAPI, s: Snap, source: string): Promise<string | unde
   const run = (tail.get(key) ?? Promise.resolve()).then(() => runCore(pi, s, source));
   tail.set(key, run);
   void run.then(() => { if (tail.get(key) === run) tail.delete(key); });
-  seen.add(key);
+  seen.set(key, s.depth);
   held.set(key, { text: run, depth: s.depth });
   return run;
 }
@@ -166,19 +166,27 @@ export default function statusExtension(pi: ExtensionAPI): void {
         return message(content);
       }
       let entry = held.get(key);
-      held.delete(key);
       // a pending text composed for another depth is not this event's: derive it again
       const stale = entry !== undefined && entry.depth !== now.depth;
-      if (stale || (!entry && !seen.has(key))) {
+      // An unknown-depth diagnostic does not discharge the parent role.
+      // Derive fresh text once when the same session first confirms depth 0.
+      const verified = now.depth === 0 && seen.get(key) !== 0;
+      if (stale || (!entry && (!seen.has(key) || verified))) {
         reset(pi, now, "--source=startup");
         entry = held.get(key);
-        held.delete(key);
       }
       if (!entry) return;
       const content = await entry.text;
-      if (!content) return;
+      // A newer reset or another prompt can win during the await. Only the
+      // current entry may be consumed, and a switch leaves it for its owner.
+      if (held.get(key) !== entry) return;
+      if (!content) {
+        held.delete(key); // an interrupted core supplied nothing to deliver
+        return;
+      }
       const after = snap(ctx);
       if (keyOf(after) !== key || after.depth !== entry.depth) return;
+      held.delete(key);
       return message(content);
     } catch {
       return;

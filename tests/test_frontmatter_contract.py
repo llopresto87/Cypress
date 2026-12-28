@@ -36,7 +36,7 @@ def parse(text):
 class FrontmatterContract(unittest.TestCase):
 
     def test_a_nested_mapping_keeps_its_values(self):
-        text = ("---\nplant:\n  name: acme\n  legal_corpus: yes\n"
+        text = ("---\nplant:  # owner settings\n  name: acme\n\n  legal_corpus: yes\n"
                 "id: protocol.x\n---\nbody\n")
         self.assertEqual(parse(text).get("plant"),
                          {"name": "acme", "legal_corpus": "yes"})

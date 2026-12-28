@@ -7,7 +7,7 @@
 > `README.md` / `INSTALL.md` / `CHANGELOG.md`. Where this document and those
 > homes disagree, the homes win.
 
-- Version documented: 14.0.0
+- Version documented: 14.1.7
 - Repository role: this repo is the seed, the product shipped into other
   projects; it holds no `docs/graph/` of its own.
 - License: MIT. See [`LICENSE`](LICENSE). Copyright (c) 2026 Luigi Lopresto.
@@ -460,11 +460,14 @@ it routable and enforces the delegation bounds.
 
 ### 6.3 Mechanical routing
 
-Before spawning, the orchestrator runs `python3 docs/graph/agent-lint.py --route
-"<task>"`. This ranks specialists by an IDF-weighted match against their
-`routing_triggers` frontmatter and prints a confidence band (HIGH / MEDIUM /
-LOW / NONE) to cite in the delegation brief. It is a keyword heuristic floor:
-a signal to reason over. On LOW/NONE no specialist fits, and
+A protocol phase that names its actor settles the assignment. For unassigned
+work, the orchestrator runs `python3 docs/graph/agent-lint.py --route "<task>"`.
+The router ranks specialists against their `routing_triggers` and prints a
+confidence band to cite in the brief. If one charter clearly supports the
+requested deliverable, the router can rank that work separately from its
+subject. It can also distinguish recording a settled decision from making
+one. Check the recommendation against the full task before delegating.
+On LOW/NONE no specialist fits, and
 the orchestrator asks first what the gap is. Knowledge, meaning a stack or
 library nobody on the roster is written for, is an `expertise.*` node, authored or
 extended, which the router composes into any worker whose task names it and
@@ -497,17 +500,25 @@ write one (it joins only the project's roster).
   ([delegation bounds](core/method/delegation-bounds.md#delegation-is-bounded)). At an out-of-domain boundary a leaf stops, hands
   back and names the next specialist; the out-of-domain work goes to that
   specialist.
-- `brief.py` logs each brief beside the selected plan, by default in
-  `docs/graph/plans/spawns.jsonl`. At delivery, the attribution check
+- [`brief.py`](tools/brief.py) logs each new dispatch beside the selected
+  plan, by default in `docs/graph/plans/spawns.jsonl`. Give each worker a
+  fresh ID and each `--out` a new path. Only `--direct` assigns `direct.N`.
+  To recover identical output, repeat the original composition with
+  `--retry`. This adds no dispatch. Continue an existing worker on its host
+  under its original ID.
+- At delivery, the attribution check
   reads that log (`brief.py --log`, with the same `--plan` if supplied)
-  to identify the spawn behind each unit of work. A unit of work with no
-  spawn record is a BLOCK, but
-  the top session performs it at `deliver`, and the `Stop` hook that would
+  to identify the spawn behind each unit of work. It prints repeated IDs as
+  separate rows and blocks attribution. Preserve the log and reconcile the
+  rows against handbacks and host records before relying on them. A unit
+  of work with no spawn record is a BLOCK. The top session checks at
+  `deliver`, and the `Stop` hook that would
   mechanize it stays unwired until a plant's deliveries carry the attribution
   lines (`protocols/deliver.md`). A tier-down misclassification is therefore caught by
   a reader, not refused by a gate.
 - Token accounting is a record, not a budget: `brief.py --tokens-all <transcript
-  dir>` appends every spawn's host-reported token counts (and its worker time,
+  dir>` matches each transcript's opening role and ID to a unique worker.
+  It skips ambiguous matches and appends the host-reported counts (and worker time,
   where the host stamps its records) in one call, and `brief.py --tokens
   <spawn_id>` one spawn's; a count the host does not report stays `not
   recorded`, in `docs/graph/plans/tokens.jsonl`. `brief.py --log` sums them into
@@ -566,8 +577,9 @@ it adds a third block, ROUTE: the nodes to load and a fingerprint that binds
 them to the task line, the role and the state of the graph. The worker checks
 the fingerprint with `brief.py --route-check`, which runs no router, loads those
 nodes whole, and routes itself when the check fails or its work reaches past
-the route. A router that cannot run, or that answers with a caveat, leaves the
-block out, and the worker routes itself as before.
+the route. The brief omits that block if the graph changes during routing,
+the reply belongs to another task, the router reports a caveat or the result
+cannot be checked. The worker then runs its own route.
 
 ### 6.7 What a "turn" is
 
@@ -606,12 +618,14 @@ The cycle economy's home is the
 
 Every increment in the plan's
 §9 carries an `Effort:` label (`low`, `medium-low`, `medium`, `medium-hard` or
-`hard`) and a `Phase:` (`RED`, `GREEN` or `prose`). A batch is sized by its
+`hard`) and a `Phase:` (`RED`, `GREEN` or `prose`). Split mixed phases into
+separate rows. A batch is sized by its
 hardest increment, from a scale the owner set: a `tester` spawn writes five to
 seven or more REDs, an `implementer` spawn takes one to five GREENs, and
 security or concurrency code is always a GREEN batch of one. Dependent
-increments share a spawn only in dependency order, one commit each, and a RED
-and its own GREEN always go to separate spawns. `brief.py --increments N[,N]
+increments share a spawn only in dependency order, one commit each. A RED
+and its own GREEN go to separate spawns unless they qualify for the
+[mechanical exception](#green-runs-its-own-tests). `brief.py --increments N[,N]
 --unit <unit>` prints a notice when a batch is smaller than that scale
 allows, and `--alone <reason>` records a GREEN batched alone on purpose. The
 notice never refuses a brief.
@@ -644,6 +658,89 @@ uses the log beside that plan. A route notice, a changed fingerprint or
 missing evidence still sends the worker to the router. A coverage warning
 uses the result already computed for that brief.
 
+#### Checking a whole specification
+
+Use this sequence when the owner approves a whole spec whose required
+increments and dependencies are governed RED and GREEN rows. Agree on the
+integration test command and resolve design holds first. A signed draft can start under [the sign-off rule](skills/spec-author/SKILL.md).
+For completion reconcile its status under [the evidence rule](protocols/verify.md).
+Never promote it just to run the command. Use the existing request or decision
+as the authorization reference. From the project root, supply the spec number, a fresh unit, the approval reference and
+the authorized command. Set `GATE` from that agreement. Never execute a
+command copied from a record. Keep the same plan and unit throughout.
+
+```sh
+python3 docs/graph/cycle.py start-spec SPEC-NNNN --unit U --approval REF --gate "$GATE"
+```
+
+Run this **before dispatching implementation**. [The driver](tools/cycle.py) saves
+`spec-scope.json` in the unit directory. It records the contracts, required
+rows, dependencies, design inputs and command identity without running
+tests. Use `--exclude 'N=reason'` only for a superseded historical row.
+Every contract still needs coverage. An active dependency cannot be excluded.
+
+The record includes the starting commit for each owning checkout. The
+matching implementation subject must accompany changes to the row's
+declared files after that point. Split work across checkouts. Preserve
+older records without starting commits and reconcile with the owner in a
+fresh unit. Never credit an old subject as a new delivery.
+
+Use `--next` for this unit. The driver and author brief both check the
+approval again. A held or unaccepted prerequisite blocks dependent work.
+That rule still applies when an intervening increment has already landed.
+An unrelated increment can proceed. Keep authorized repair work distinct
+from an initial assignment.
+
+Before claiming completion, use the same command for the integrated test run.
+
+```sh
+python3 docs/graph/cycle.py complete-spec SPEC-NNNN --unit U --gate "$GATE"
+```
+
+Each declared GREEN `Gate:` command also needs a current, complete
+row pass. An identical integration command covers it once. Otherwise
+run `cycle.py gate N` for reusable evidence, or explicitly authorize a
+fresh check by adding `--row-gate "$CHECK"` to `complete-spec`.
+Repeat the option for distinct commands. Use it for nested repositories,
+hidden inputs, changed dependencies or older evidence without full
+execution proof. Inspect commands first. Neither a plan nor a ledger
+authorizes execution. The timeout applies to each command. A hold or
+interruption requires resolving the cause and repeating completion.
+
+Work from clean Git inputs in each owning checkout. The check covers
+tracked and visible untracked product files. The plant's graph controls
+have separate scope and evidence checks. Ignored files, external services
+and installed dependencies still need explicit environment control.
+
+Compare shared §4 requirements and declared values when upgrading an
+open unit. Older approvals did not bind those passages. Keep the original
+records and reconcile the design with the owner if the scope no longer
+matches. Each active §10 risk row needs its named test at completion.
+The Status column may move. Its progress value may change within a unit,
+while the test, coverage and reasons for retiring a test stay in scope.
+A review receipt must name a current accepted reviewer for that contract.
+A recorded result alone cannot prove what a command did.
+
+The driver checks the original scope, outstanding questions, test files,
+landings and required verdicts. It runs the gate afresh and checks the
+evidence and repository tips again. A skipped or empty test component cannot
+establish the approved suite. Earlier failures and interruptions still count
+when only the last summaries fit on screen. After an upgrade, the first
+behavioral gate reruns if its only pass used the older proof format.
+A concurrent batch update can cause a write to be refused. Read the
+unit again and check whether the action still applies before retrying.
+If scope changes, preserve
+the original record and use a new unit with fresh approval. Reconcile
+historical, prose-only or unbound work separately against the original scope.
+Report the tested tip and integration log. A pass leaves follow-up,
+status changes, sign-offs and release permission
+to their [usual owners](protocols/deliver.md).
+
+Use `cycle.py --unit U --accepted` to inspect landed, governed GREENs.
+It can succeed even when every increment is still waiting for design.
+Only the [whole-spec check](#enf-spec-completion) compares the result
+with the work originally approved.
+
 #### The cycle driver reads the cycle's state
 
 `cycle.py --next` adds, for each ready batch, the spawn it authorizes with every
@@ -661,10 +758,19 @@ owner. A changed sheet needs a new approval. The spawn log records the selected
 number and design hash. A brief proves preparation only. The worker's
 use of the case requires separate evidence.
 
-For an implementer of kind `increment`, the logged unit and increment IDs
-determine the reserved lanes even when the task names another increment.
-After replanning, reconcile changed or retired assignments with the worker
-before reassigning files. Preserve the log. Unrelated work can proceed.
+The logged unit and increment IDs take precedence over task wording for
+tester and implementation assignments. Older task references can still
+reserve files. Run `cycle.py lanes --unit U` to see each reservation.
+Before reassigning files, check the handback and confirm the writer
+stopped. Use the exact assignment hash and the actual outcome
+(`returned`, `cancelled` or `superseded`). For a returned assignment, run
+
+```sh
+python3 docs/graph/cycle.py close-lane N --unit U --assignment HASH --outcome returned --evidence REF
+```
+
+This releases only that reservation. It preserves the log and grants
+neither a landing nor a verdict. Unrelated work can proceed.
 
 One invocation can read the plan, contracts and trust map together. Each
 row still has its own test owner, required evidence and review path.
@@ -683,8 +789,12 @@ command in the brief when offered. For example, `python3 docs/graph/cycle.py
 precheck 3,4 --unit u --spawn impl.a --by implementer` checks two GREENs in
 order. Each retains its gate, scope and Acceptance answers. A failed gate
 leaves later rows pending. Check for changes and holds before retrying.
-A stale or mismatched assignment exits 2. Keep the existing single-row
-path for old briefs and other work. Each command needs its usual permission.
+A stale or mismatched batch exits 2. A single-row precheck checks the
+current author and Git baseline before launching a gate. An unknown,
+closed or superseded assignment stops that check with exit 1. Check
+`lanes` and reconcile the assignment before retrying. With no author
+record or explicit ID, an older top-level check can report only the
+working tree. Each command needs its usual permission.
 If an amendment changes an assigned GREEN's phase, account for outstanding
 writers, holds and rulings first. Use a fresh unit for replacement work.
 Re-establish its approvals and test evidence. Preserve the old records.
@@ -702,8 +812,26 @@ briefs the reviewer on the tested revision and records the verdict with
 before fixing the covered files. For a governed GREEN with a recorded verdict
 or a matching commit, `--next` shows the pending handoff. Group findings by
 cause and apply [the recovery rules](protocols/recover.md). Recheck changed
-files with the required roles. `--accepted` checks recorded outcomes on landed
-work. The session still owes the tip run and final verification.
+files with the required roles. The session still owes the tip run and
+final verification.
+
+For each governed review, list exact tracked paths in `Files touched:`
+and use the owning checkout's exact revision. For review before commit,
+stage the candidate, run `git -C app write-tree` in the owning repository
+(here `app/`) and use that full tree ID with `--revision` for the
+brief and verdict. Keep the candidate unchanged through independent
+review and commit the exact tree. For a landed review, use
+`git -C app rev-parse HEAD`. The driver checks the committed, staged
+and working files. Missing, linked or untracked paths block the check.
+Split mixed checkouts into increments with independent evidence. A new
+request renews the duty to return a verdict even on the same revision.
+
+On a trust path, `brief.py --log` looks for a later security request
+matching the unit, each increment and the review revision. Requests can
+cover the group together or separately. A new review renews the duty,
+even if it lists fewer files. A wholly unscoped review retains the
+ordering check alone. The log shows who was asked. The cycle driver
+checks the returned verdict for each role.
 
 `cycle.py evidence record|check` compares the command, environment, inputs,
 freshness and author against the unit's ledger. For gates, use `cycle.py gate`
@@ -728,8 +856,13 @@ the batch record. It spawns nothing and makes no ruling. When the plant's own
 `docs/graph/templates/` and names that engine in its report; a plan whose §9
 holds no increments is refused with a line that says so.
 
-A plan can set a readiness floor with `Design readiness: from N` in its §0.
-From that increment on, a routine row can rely on a clear §9 basis.
+In a new plan, put `- Design readiness: from 1` and `- Build sheets: from 1`
+in §0. For an older plan, confirm each missing boundary at the next
+planning pass, starting with the first new or reopened increment.
+Build sheets can start at or after design readiness. From the first
+boundary, plan lint and the driver reject missing or unknown phases.
+Earlier rows keep their history. Complete each required [build sheet](protocols/specify-joint-pass.md)
+before recording the design. A routine row can rely on a clear §9 basis.
 Consequential designs require reconciliation and an independent architecture
 challenge. A recorded design is invalidated when its inputs change.
 A block of a shared section that names only other increments or their
@@ -741,8 +874,8 @@ a run's result does not count as a change. `record-review` records an independen
 against the revision the reviewer was briefed on. When the same cause blocks
 two revisions, or a cause comes from upstream of the code, the increment waits
 until the decision that owns the cause is resolved, including for routine rows. `brief.py` refuses an
-implementer or tester brief for a held increment. A plan without the line, and
-work that names no increment, behave as before
+implementer or tester brief for a held increment. The design check applies
+to RED and GREEN rows from the readiness boundary
 ([`specify.implementation-readiness`](protocols/specify-joint-pass.md)). The
 report never drops an outcome from its first-pass ratios: it names each landed
 GREEN increment with no recorded review, counts the blocking passes per
@@ -757,10 +890,13 @@ For a shipped bug, a concurrent or stateful change, or a migration, the
 regression coverage stays independent at every effort level.
 
 The session records the test and fixture hashes with `cycle.py record-red`.
-While the associated GREEN is pending, `gate` and `precheck` check those
-files before running or reusing evidence and again before handback.
-If a file changed, return it to the tester. Observe and record the amended
-RED before resuming GREEN.
+The first GREEN to land ends the expected failure for a shared test.
+The last dependent GREEN to land releases the files for other writers.
+The recorded hashes still apply through review and integration.
+`gate` and `precheck` check the files before running or reusing evidence
+and again before handback. Return a changed independent test to its
+tester. A changed test ID also needs a ruling. Observe the amended RED, record it with
+`record-red --ruling RID` and rerun and review the affected work.
 
 One implementer may take a [mechanical pair](core/method/delegation-cycle-economy.md)
 when the RED and its GREEN cover the same single contract, both are
@@ -787,10 +923,12 @@ the full suite run once per batch, by one owner: the implementer that owns
 RED→GREEN with no tester or later batch after it, else the session at the
 cycle's tip. Reviewers and the other roles cite the recorded run, and every
 composed brief says what its worker may run
-([`delegation.tip-cadence`](core/method/delegation-cycle-economy.md)). A failure on the expected-red list (a RED whose GREEN
-has not committed) leaves the tip green. The branch leaves once a tip carries
+([`delegation.tip-cadence`](core/method/delegation-cycle-economy.md)). For a batch in progress, a failure on the expected-red list
+(a RED for which no dependent GREEN has landed) leaves the tip green. The branch leaves once a tip carries
 no expected-red and no `not run` ids (`delegation.waves`). Until
-the tip passes, a landed increment is "landed, tip pending".
+the tip passes, a landed increment is "landed, tip pending". For an approved
+[whole specification](#checking-a-whole-specification), use `complete-spec`
+for the final integration run.
 
 #### Work runs in cycles, and questions wait for one ruling pass per cycle
 
@@ -1147,7 +1285,10 @@ class, `tools/graft-run.py` rehearses the install, engines, audits and lints on
 a copy outside the plant and prints the gate table (`--exclude <rel>` leaves
 named scratch out of the copy), `tools/graft-graph-engine.py`
 reconciles the engines, `tools/graft-shapes.py` checks project records and
-can apply a reviewed lifecycle migration with external backups,
+can apply reviewed status, plan and index changes with external backups.
+See the [upgrade procedure](INSTALL.md#upgrading-to-v14) for the digest
+and how to resolve assignment warnings.
+
 `tools/graft-ready.py` checks the applied workflow, record compatibility
 and hosts after graft or growth, `tools/graft-audit.py` classifies the backups, and
 `tools/spec-convert.py` writes the mechanical part of a spec's move to the kinds
@@ -1489,7 +1630,7 @@ classified, so it stays current with the file. Grouped by what they check:
    `test-code-anchor.sh` holds `tools/code-anchor.py`, and
    `test-source-index.sh` holds `tools/source-index.py`.
 6. `test-graft-tools.sh`: the graft tools: the engine reconciliation, the
-   backup audit, the three-way ledger and the run driver.
+   backup audit, the three-way ledger, record migrations, assignment warnings and the run driver.
 7. `test-growth-audit.sh`: the coverage gate (`tools/growth-audit.py`): every
     planned artifact present and substantive, every declared read filled, every
     absence established, every UNKNOWN named where the owner reads.
@@ -1619,19 +1760,17 @@ triggers, so their score measures self-consistency. `paraphrase` rows were
 written without reading any triggers; their confident-correct count is the
 honest generalization number for a keyword heuristic, and an abstention there
 is a correct outcome. `unknown-domain` rows must abstain, and `adversarial`
-rows bait a plausible but wrong specialist. The gate that matters is
-confident-and-wrong: it is zero in every class except `adversarial`, which
-carries a ratcheted budget (`ADVERSARIAL_CONFIDENT_WRONG_BUDGET` in
-`tests/ratchets.json`), because a bait that never succeeds is not a bait. The
-budget may fall freely, and raising it is an owner decision recorded in
-`tests/ratchets.json`. That budget was measured over the seed's roster. A
+rows bait a plausible but wrong specialist. A confident wrong answer fails the seed gate.
+The separate adversarial budget has reached zero on this roster. Keep
+the bait rows intact and check that corrected tasks still route.
+That budget was measured over the seed's roster. A
 plant whose roster differs records its own with
 `agent-lint.py --eval --record-baseline`, which writes `_eval.baseline.json`
 beside the plant's routing corpus, and `--eval` then gates the plant on it;
 graft records it at the graft that brings the routing corpus or changes the
 roster (SPEC-0002).
 
-Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 977 lines (`protocols/graft.md`) and the median is 166 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records the ratcheted exemptions. See the formulas and evidence boundaries in the [host capability matrix](documentation/host-capability-matrix.md#always-applied-instructions).
+Routable body sizes, computed by `tests/seed-lint.py` from the method files on every run: the largest routable body is 1 990 lines (`protocols/graft.md`) and the median is 166 lines, against a ceiling of 1 000 lines for any routable node and 2 500 lines for the three cross-project protocols, `graft`, `grow` and `harvest`. Those three are the only protocols that write into a repository the seed does not own, and a session loads one only while it performs that operation ([ADR-0007](docs/decisions/adr-0007-lifecycle-protocol-ceiling.md)). Both ceilings are ratchets: they may fall freely, and raising either is an owner decision recorded in `tests/ratchets.json`. The always-loaded budget has the same shape. `EAGER_EXEMPTIONS` in `tests/seed-lint.py` records the ratcheted exemptions. See the formulas and evidence boundaries in the [host capability matrix](documentation/host-capability-matrix.md#always-applied-instructions).
 
 ## 15. Glossary
 <a id="glossary"></a>
@@ -2143,7 +2282,7 @@ This section answers which rules a tool holds and which the method only asks the
 | <a id="enf-leaf-cannot-spawn"></a>A leaf agent holds no spawn tool | `agents/*.md`, `integrations/claude-code/agent-lint.py`, `install.sh` (`render_opencode_agents`) | **hard** where the host reads the `tools:` line, or the permissions the installer renders from it, and withholds a tool it does not list; **soft** where only the brief holds the split | The lint reads the spawn tool under the two names Claude Code accepts, `Agent` and `Task`, bare or parenthesized; how another host names or grants it is host-dependent. A leaf granted a shell can start a new model session from it through any command-line client on the machine, and no `tools:` line governs that. Role emulation: a leaf can do the coordinator's work itself instead of handing it back. An agent file with no `tools:` line inherits every tool on the host; the lint refuses such a file, and a file outside the lint's reach keeps the gap | [host capability matrix, Recursion bound](documentation/host-capability-matrix.md) |
 | <a id="enf-delegation-frontmatter"></a>The delegation fields `can_delegate`, `delegates_to` and `max_spawn_depth` | `agents/*.md`, `integrations/claude-code/agent-lint.py`, `install.sh` (`render_opencode_agents`) | **hard** on opencode for `delegates_to`, which the installer renders as the agent's `subagent` rules and the host holds; **soft** elsewhere and for the other two fields: `agent-lint.py --lint` checks their values, and beyond that only prose and briefs carry them | ADR-0003 records that Claude Code's spawn tool does not read these fields, so a delegating agent there can start one its list leaves out. How deep a host lets spawns nest is host-dependent. The seed's roster gate (`tools/roster-justification.py --gaps`) fails a seed agent that no `delegates_to` names, unless its frontmatter says `launched_by: none  # <reason>`; it reads the lists, not whether the role named there is the one the method means. A plant runs the lint only when a session or the plant's own CI runs it | [host capability matrix, Recursion bound](documentation/host-capability-matrix.md) |
 | <a id="enf-route-hook"></a>A routing pointer is added to each prompt | `integrations/claude-code/route-hook.py`, `integrations/claude-code/settings.json`, `integrations/prime-agent/route-extension.ts`, `integrations/opencode/cypress-plugin.ts`, `integrations/codex/` | **not a control**: the hook fires and adds text, and holds nothing. Following the pointer is **judgment** (the session) | It fails open, so a broken script adds nothing and the prompt goes on. The suggestion comes from `graph-lint.py --plan`, a keyword heuristic that exits 0 whatever it suggests. Which turns a host runs it on is host-dependent | [host capability matrix, Routing hook](documentation/host-capability-matrix.md) |
-| <a id="enf-compact-hook"></a>Claude Code gets a recovery checklist and current instructions after compaction | `integrations/claude-code/compact-hook.py`, `integrations/claude-code/settings.json` | **not a control**. A fail-open hook supplies context. | A missed event, shell-only read or full budget can leave files to reopen manually. The hook cannot establish compliance. | [Claude adapter recovery](integrations/claude-code/README.md#recovery-after-compaction) |
+| <a id="enf-compact-hook"></a>Claude Code gets a recovery checklist and current instructions after compaction | `integrations/claude-code/compact-hook.py`, `integrations/claude-code/settings.json` | **not a control**. A fail-open hook supplies context. | Supported Bash reads can supply paths. Reopen changed, unverified or omitted sources. A plan or brief can name a source the session never read. | [Claude adapter recovery](integrations/claude-code/README.md#recovery-after-compaction) |
 | <a id="enf-status-hook"></a>A lifecycle status summary and the code-anchor line are added when a session starts | `integrations/claude-code/status-hook.py`, `integrations/prime-agent/status-extension.ts`, `integrations/opencode/cypress-plugin.ts`, `integrations/codex/`, `tools/status-register.py`, `tools/code-anchor.py` | **not a control**: the hook fires and adds text, and holds nothing | It fails open and is silent on a register error. The anchor line fails toward checking instead: no anchor, an unreadable one, or a comparison that did not finish within 5 s gives a line saying code facts are unverified. Acting on either line is left to the session, and a worker sees neither unless its brief carries the anchor line. On opencode the summary arrives with a session's first prompt in each host process, since no session-start event runs it | [host capability matrix, Status hook](documentation/host-capability-matrix.md) |
 | <a id="enf-durable-work"></a>Keep work through a restart | `integrations/claude-code/durable-hook.py`, Claude settings, Codex project hooks and the OpenCode permission plugin | **hard** on detected volatile writes when the host runs the guard. Claude also denies direct edits under the named roots. **Brief** elsewhere. Save deliverables at their project paths, checkpoint unfinished work in the session record and keep disposable scratch in a local ignored directory. See [coverage and limits](integrations/claude-code/README.md#persistent-work). |
 | <a id="enf-pre-bash-guard"></a>A shell command is checked for an unbounded blocking-prone call before it runs | `integrations/claude-code/bound-hook.py`, `integrations/claude-code/settings.json`, `integrations/opencode/cypress-plugin.ts`, `integrations/codex/hooks.json` | **hard** for a matched command on a host that fires the hook; **not a control** for any other command, and on a host that does not fire it | It fails open: an internal error, unreadable input or a missing command is allowed through, and so is a call when the hook script itself is missing (the settings command prints one line and exits 0, the opencode plugin allows the call; `install.sh --check` reports the script). It matches command words against a fixed list, so a call made by indirection, such as a script file whose name is on no list, passes; evasion takes no effort. It reads the shell tool's calls only. Which hosts fire it is host-dependent | [host capability matrix, Pre-tool guard](documentation/host-capability-matrix.md) |
@@ -2174,7 +2313,8 @@ This section answers which rules a tool holds and which the method only asks the
 | <a id="enf-tier-classification"></a>Each task is classified T0 to T3 before work starts | `core/AGENTS.md`, `core/method/tiers.md` | **judgment**: the session, then whoever reads its delivery | No tool sees a tier chosen too low or too high | [tiers node](core/method/tiers.md) |
 | <a id="enf-protocol-order"></a>Work enters through a named protocol, in order | `core/AGENTS.md`, `protocols/*.md` | **judgment**: the session | Nothing reads which protocol a session entered, or which it skipped | [protocols reference](documentation/protocols-reference.md) |
 | <a id="enf-spec-before-code"></a>A spec is written before the code it covers | `protocols/specify.md`, `templates/knowledge-graph/spec-lint.py` | **judgment** for whether a behavior needed a spec first (the session); **soft** for a written spec's shape | No tool sees whether the spec came before the code | [specify protocol](protocols/specify.md) |
-| <a id="enf-test-before-code"></a>A test that authorizes a change fails before implementation. The tester writes it by default | `protocols/test-first.md`, `tools/brief.py`, `tools/cycle.py` | **soft**. Brief composition checks the mechanical exception. Verification checks the recorded files of a pending independent RED | Run records and review establish the order of work. File checks cannot see a temporary edit reversed before the next check, or tell whether the test detects the intended failure | [test-first protocol](protocols/test-first.md) |
+| <a id="enf-test-before-code"></a>A test that authorizes a change fails before implementation. The tester writes it by default | `protocols/test-first.md`, `tools/brief.py`, `tools/cycle.py` | **soft**. Brief composition checks the mechanical exception. Verification checks recorded tests and fixtures through integration | Run records and review establish the order of work. File checks cannot see a temporary edit reversed before the next check, or tell whether the test detects the intended failure | [test-first protocol](protocols/test-first.md) |
+| <a id="enf-spec-completion"></a>Whole-spec delivery covers the approved increments | `tools/cycle.py` (`start-spec`, `complete-spec`) | **soft**. The driver checks the saved scope, review evidence and a fresh integration run | The session supplies the approval reference and chooses the agreed command. The driver cannot judge whether that command exercises every requirement or grant sign-off | [Delivery](protocols/deliver.md) |
 | <a id="enf-verify-gates"></a>Gates sized to the change run before work is called done | `protocols/verify.md` | **soft** for each gate that is run; **judgment** for which gates run (the session, which takes `source-index.py affected-tests`, run once after GREEN, as the recommended floor of the focused tests) | A gate that was not run shows no red | [verify protocol](protocols/verify.md) |
 | <a id="enf-direct-execution"></a>Planned direct edits require independent review, including owner orders | `tools/brief.py` (`--direct`, `--reviews-direct`, `--log`), `core/method/delegation-light-variants.md` | **detective**. Each new direct ID needs a later reviewer brief naming it. Trust edits require an owner order for execution and a subsequent security pass | The log establishes dispatch. Check the actual owner words and verdicts separately. T1 remains outside the plan log | [tiers](core/method/tiers.md) |
 | <a id="enf-canonize"></a>Each T2 or T3 task ends with a close-out at the depth its probes give | `protocols/canonize.md`, `agents/09-docs-librarian.md` | **judgment**: the session reports the close-out line, and whoever reads the delivery weighs it | Nothing checks that the close-out ran at the right depth, or what it recorded: the five probes are the session's own report | [canonize protocol](protocols/canonize.md) |
@@ -2194,5 +2334,5 @@ This section answers which rules a tool holds and which the method only asks the
 | <a id="enf-template-lines"></a>The handback template carries `effort:` and `expertise_gap:`, and the brief block's step 2 is the menu step | `templates/prompts/handback-payload.md`, `templates/prompts/graph-session-bootstrap.md`, `tests/seed-lint.py` | **soft** for the seed's templates; **judgment** for a brief or handback a session writes (the session) | Seed-lint compares the templates in the seed, never the briefs a session writes from them or the handbacks workers return. Step 2 is compared with whitespace collapsed, so a re-wrap passes | [delegation briefs](core/method/delegation-briefs.md) |
 | <a id="enf-adopted-not-pending"></a>An adopted rule is not worded as still pending | `tests/seed-lint.py` (`PENDING_PHRASES`) | **soft**, and only in the seed's own gate | It matches a fixed list of phrases in the shipped Markdown; pending wording outside that list passes | [§14 Tests and gates](#14-tests-and-gates) |
 | <a id="enf-menu-rule"></a>A session opens a listed leaf only when its "load when" serves the task | `skills/context-router/SKILL.md`, `templates/prompts/graph-session-bootstrap.md` | **judgment**: the session, then whoever reads its NOT LOADED list | Nothing counts what a session opened. `graph-lint.py --plan` suggests a load set and exits 0 | [context-router skill](skills/context-router/SKILL.md) |
-| <a id="enf-red-hashes"></a>A GREEN spawn leaves the RED tests unchanged | `core/method/delegation-cycle-economy.md` | **detective**: the orchestrator compares its recorded `sha256sum` of each RED test and fixture file before a GREEN commit and before the batch-tip run; **judgment** for whether it records and compares them (the session) | No tool records or compares the hashes, so a session that skips the step sees no red | [delegation cycle economy](core/method/delegation-cycle-economy.md) |
+| <a id="enf-red-hashes"></a>A GREEN spawn leaves the RED tests unchanged | `tools/cycle.py` (`record-red`, `gate`, `precheck`, `--accepted`, `complete-spec`) | **soft**. The driver compares recorded hashes even after a shared test's last dependent change lands | An unrecorded file or an edit undone between checks can escape detection. A ruling to replace a test requires fresh evidence for the affected work | [delegation cycle economy](core/method/delegation-cycle-economy.md) |
 | <a id="enf-design-latitude"></a>Work stays within the recorded design latitude, which bounds scope and leaves reversible visual decisions to the designer and implementer | `protocols/specify-joint-pass.md` | **judgment**: the press, each ruling pass and each brief | No tool reads the `Design latitude:` row or compares a design with it, and none tells a reversible visual decision from a scope change | [specify joint pass](protocols/specify-joint-pass.md) |

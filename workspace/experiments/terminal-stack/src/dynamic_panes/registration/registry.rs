@@ -86,6 +86,17 @@ fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
+/// Whether an unregistered folder of the history is still at `path`. `saved` is
+/// the identity recorded for it when it was registered, if the preferences held
+/// one: a different folder there now means it was replaced. With none recorded
+/// nothing shows a replacement, so a folder at the path counts as the same one.
+pub(in crate::dynamic_panes) fn folder_still_there(path: &Path, saved: Option<SavedIdentity>) -> bool {
+    match saved {
+        Some(saved) => Project::restore(path.to_owned(), saved).is_ok(),
+        None => open_directory(path).is_ok(),
+    }
+}
+
 pub(in crate::dynamic_panes) struct Project {
     pub(in crate::dynamic_panes) path: PathBuf,
     identity: Identity,

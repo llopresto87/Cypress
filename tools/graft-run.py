@@ -75,10 +75,10 @@ Usage:
 the copy and its link scan; the report lists it. Nothing else is left out. It
 refuses a path the graft reads or the install writes (the graph, the stamp, the
 kernel files, the harness directories, .claude/worktrees excepted).
-The stage must not exist yet, or be an empty directory. The plant must carry a
-stamp (.cypress/seed.json). Its `tools` names the adapters to re-install, and
---tools, when given, names them instead. A stamp older than the `tools` key
-names none: the run then infers the adapters from the projections the plant
+The stage must not exist yet, or be an empty directory. The plant stamp's
+`tools` names the adapters to re-install. --tools overrides placement only.
+Verification covers every host recorded after placement. With a missing stamp
+or no `tools` key the run infers the adapters from the projections the plant
 carries (.claude/agents/ for claude-code, .github/agents/ for github-copilot,
 and so on), prints them with the --tools line that confirms them, and stops
 before writing anything. The steward confirms by re-running with that line.
@@ -573,7 +573,9 @@ def main() -> int:
     stamps_before = bak_stamps(copy)
     agents_dir = copy / GRAPH_HOME / "agents"
     agents_before = {p.name for p in agents_dir.glob("*.md")} if agents_dir.is_dir() else set()
-    prior_install = (copy / STAMP_REL).is_file()
+    # Match install.sh's PRIOR_INSTALL before it restores any missing protocols.
+    protocols = copy / GRAPH_HOME / "protocols"
+    prior_install = (copy / STAMP_REL).is_file() or any(protocols.rglob("*.md"))
     tokens = derive_tokens(copy, seed, stamp)
     # whether this graft brings the worth check, and whether a baseline is
     # already the plant's (SPEC-0010 GRAFT_RECORDS_THE_FIRST_WORTH_BASELINE)
@@ -583,6 +585,10 @@ def main() -> int:
     shapes = runpy.run_path(str(Path(__file__).with_name("graft-shapes.py")))
     try:
         shape_report, _ = shapes["survey"](copy)
+        notice = runpy.run_path(str(Path(__file__).with_name("graft-assignments.py")))["notice"](
+            shape_report["assignments"])
+        if notice:
+            print(notice)
         (run.logs / "shapes-before.json").write_text(json.dumps(shape_report, indent=2) + "\n")
     except (OSError, ValueError) as e:
         print(f"record survey BLOCK before placement: {e}")
@@ -605,7 +611,6 @@ def main() -> int:
         print(lower)
 
     # 3. the installer, once, for the adapters the plant carries
-    protocols = copy / GRAPH_HOME / "protocols"
     symlinked = protocols.is_dir() and any(p.is_symlink() for p in protocols.iterdir())
     cmd = ["bash", seed / "install.sh", *adapters] + (["--symlink"] if symlinked else []) \
         + ["--keep-diverged", "--project-dir", copy]
@@ -689,9 +694,15 @@ def main() -> int:
     # graft.gate.routes' second half: install.sh <host> --check once per host,
     # which runs each wired context hook (SPEC-0001 CHECK_EXECUTES_EACH_WIRED_HOOK)
     # and names each harness entry with no graph home, RETIRED or ORPHAN
+    # --tools narrows placement. The stamp also retains previously installed
+    # hosts, whose views can now be out of sync with their shared graph.
+    installed = read_stamp(copy)
+    recorded = installed.get("tools") if not install_rc else None
+    retained = recorded.split() if isinstance(recorded, str) else []
+    check_hosts = dict.fromkeys(adapters + [h for h in retained if h in ADAPTER_PROJECTIONS])
     hook_checks = [(a, *run.sh("hook-check.txt", ["bash", seed / "install.sh", a, "--check",
                                                   "--project-dir", copy]))
-                   for a in adapters]
+                   for a in check_hosts]
     reg = None
     if (g / "status-register.py").is_file():
         reg = run.sh("status-register.txt", [sys.executable, g / "status-register.py", "--root", "docs/graph"])
@@ -718,7 +729,7 @@ def main() -> int:
     after = porcelain(run)
     evidence = {
         "plans_before": plans_before, "plans_after": plans_after,
-        "stamp": read_stamp(copy), "prior_install": prior_install, "date": date, "new": new,
+        "stamp": installed, "prior_install": prior_install, "date": date, "new": new,
         "shared": shared, "tokens": tokens, "base_line": base_line, "base_rev": base_rev,
         "audit": (audit_rc, audit), "unfilled": (unf_rc, unfilled),
         "coverage": (plan_rc, cov_rc, coverage), "routes": routes, "register": reg,
@@ -886,8 +897,8 @@ def check_rootstock(run, ev):
              f"{len(others)} plant-authored tracked file(s) changed"
              + (f" ({', '.join(others[:5])})" if others else "")]
     if index in changed:
-        parts.append(f"{index} changed (fill_plant_facts, no backup): read `git diff {index}` "
-                     f"in the stage copy before ratifying")
+        parts.append(f"{index} changed (fill_plant_facts, previous bytes in index.md.bak-<stamp> "
+                     f"beside it): read `git diff {index}` in the stage copy before ratifying")
     return ("BLOCK" if n_hits or changed else "PASS"), "; ".join(parts)
 
 
@@ -1145,8 +1156,6 @@ def check_adopted(run, ev):
 
 
 def check_recreated(run, ev):
-    if not ev["prior_install"]:
-        return "N-A", "the plant had no stamp, so the installer prints no re-created notice"
     f = run.copy / ".cypress/recreated-nodes.txt"
     if f.is_file():
         nodes = [l.strip() for l in f.read_text().splitlines() if l.strip() and not l.startswith("#")]
@@ -1154,6 +1163,8 @@ def check_recreated(run, ev):
     else:
         nodes = re.findall(r"^\[seed\]\s+(docs/graph/\S+)\s*$", ev["install"][1], re.M)
         src = "install.log"
+    if not nodes and not ev["prior_install"]:
+        return "N-A", "no previous stamp or installed protocol and no re-created nodes"
     # a node the ledger calls SEED-NEW was in neither the base nor the plant:
     # placed for the first time, no deletion to re-apply
     new = [n for n in nodes if ev["ledger"].get(n, ("",))[0] == "SEED-NEW"]
@@ -1199,45 +1210,43 @@ def check_stamp(run, ev):
                                          + (f"; {stale}" if stale else "; growth-audit reports no STALE"))
 
 
-def projects_verbatim(projected: bytes, home: bytes) -> bool:
-    """A verbatim projection is its home's bytes, or, for a charter that names
-    `always_loads:`, the Claude Code composition that begins with them
-    (SPEC-0005 ROLE_AGENT_COMPOSES_ITS_ALWAYS_LOADED_NODES); the routes row's
-    `install.sh claude-code --check` compares the whole composition."""
-    if projected == home:
-        return True
-    return (b"\nalways_loads:" in home.split(b"\n---\n", 1)[0]
-            and projected.startswith(home.rstrip(b"\n") + b"\n\n## Always loaded: "))
-
-
 def check_projection(run, ev):
     projections = ev["stamp"].get("agent_projections")
     if not isinstance(projections, list) or not projections:
         return "BLOCK", "the stamp lists no agent_projections, so there is nothing to compare"
     nodes = sorted((run.copy / GRAPH_HOME / "agents").glob("*.md"))
-    host_checks = {host: rc for host, rc, _ in ev["hook_checks"]}
-    drift, checked = [], []
+    host_checks = {host: (rc, out) for host, rc, out in ev["hook_checks"]}
+    drift, unverified, checked = [], [], []
     for pr in projections:
         if not isinstance(pr, dict):
             continue
         tool, path = str(pr.get("tool", "")), str(pr.get("path", ""))
-        if pr.get("verbatim") is True and "{name}" in path:
+        # Claude's stamp says verbatim but its compositions extend the
+        # charter. Only the host check compares the entire prompt and skills.
+        if tool != "claude-code" and pr.get("verbatim") is True and "{name}" in path:
             for n in nodes:
                 view = run.copy / path.replace("{name}", n.stem)
-                if not (view.is_file() and projects_verbatim(view.read_bytes(), n.read_bytes())):
+                if not (view.is_file() and view.read_bytes() == n.read_bytes()):
                     drift.append(rel(view, run.copy))
             checked.append(f"{tool} ({len(nodes)} verbatim)")
         else:
             if tool in host_checks:
-                rc = host_checks[tool]
+                rc, out = host_checks[tool]
             else:
-                rc, _ = run.sh("projection-check.txt", ["bash", run.seed / "install.sh", tool,
-                                                        "--check", "--project-dir", run.copy])
+                rc, out = run.sh("projection-check.txt", ["bash", run.seed / "install.sh", tool,
+                                                          "--check", "--project-dir", run.copy])
             checked.append(f"{tool} --check exit {rc}")
-            if rc != 0:
-                drift.append(f"{tool} views")
-    why = "; ".join(checked) + (f"; {len(drift)} drifted ({', '.join(drift[:5])})" if drift else "; none drifted")
-    return ("BLOCK" if drift else "PASS"), why
+            # A separate hook failure still blocks workflow and routes.
+            if rc and not (tool == "claude-code" and
+                           "[seed] --check: claude-code projections verified." in out.splitlines()):
+                unverified.append(tool)
+    if drift:
+        checked.append(f"{len(drift)} drifted ({', '.join(drift[:5])})")
+    if unverified:
+        checked.append("could not verify projections for " + ", ".join(unverified))
+    if drift or unverified:
+        return "BLOCK", "; ".join(checked)
+    return "PASS", "; ".join(checked) + "; none drifted"
 
 
 def seed_lines_missing(run, ev, src: str, plant: bytes) -> list:

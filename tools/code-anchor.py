@@ -22,8 +22,9 @@ rule, the Git boundary, the content hash and the atomic write are the seed's
 path rules, held by `source_paths.py` beside this file, which reads node
 frontmatter through `frontmatter.py` beside it (the installer places all three
 in `docs/graph/`). `--record` finds them and stores, per repository, the
-branch, the commit and each uncommitted code path with its Git blob hash in
-`.cypress/anchor.json`. `--compare` reads the list from the anchor and names
+branch, the commit and each uncommitted code path with its Git blob hash
+(or the staged commit ID for a governed gitlink) in `.cypress/anchor.json`.
+`--compare` reads the list from the anchor and names
 the paths that moved: changed between the recorded commit and HEAD, uncommitted
 now and not at the anchor, or holding content other than the recorded hash. A
 path whose content equals its recorded hash has not moved. That list is
@@ -194,18 +195,54 @@ def read_anchor(root: Path) -> dict:
     return doc
 
 
+def uncommitted_code(root: Path, rel: str, repositories) -> set:
+    """A governed child's own anchor covers its untracked directory and
+    work-tree changes. Only the parent can report a staged gitlink change."""
+    repo = root / rel
+    paths = {p for p in source_paths.uncommitted(repo) if source_paths.is_code(rel, p)}
+    children = {p for p in paths if source_paths.plant_path(rel, p.rstrip("/")) in repositories
+                and (repo / p / ".git").exists()}
+    # Untracked work trees end in a slash. A gitlink without one may have
+    # both a staged pin and an unstaged checkout at a different commit.
+    if any(not p.endswith("/") for p in children):
+        out = source_paths.git(repo, "diff", "--cached", "--name-only", "-z", "--no-renames",
+                               "--ignore-submodules=none", "--")
+        children.difference_update(p.decode("utf-8", "surrogateescape") for p in out.split(b"\0"))
+    return paths - children
+
+
+def code_states(repo: Path, rel: str, repositories, paths) -> dict:
+    """Read ordinary files from the work tree and governed pins from the
+    parent's index. A gitlink's object ID survives committing it unchanged."""
+    pins = {p for p in paths if source_paths.plant_path(rel, p) in repositories}
+    states = {p: source_paths.content_state(repo, p) for p in paths if p not in pins}
+    if pins:
+        states.update(dict.fromkeys(pins, source_paths.DELETED))
+        out = source_paths.git(repo, "ls-files", "--stage", "-z", "--",
+                               *(":(literal)" + p for p in sorted(pins)))
+        for row in out.split(b"\0"):
+            if not row:
+                continue
+            fields, raw = row.split(b"\t", 1)
+            path = raw.decode("utf-8", "surrogateescape")
+            if path in pins:
+                mode, oid, stage = fields.split()
+                states[path] = oid.decode() if mode == b"160000" and stage == b"0" else None
+    return states
+
+
 # --- record ------------------------------------------------------------------
-def snapshot(root: Path, rel: str):
+def snapshot(root: Path, rel: str, repositories):
     """One repository's anchor entry, and how many uncommitted code paths it
     has: branch, commit, and each such path with its content (at most
     ANCHOR_DIRTY_MAX, else dirty_overflow and none). A path that cannot be
     hashed is left out, so a compare counts it moved."""
     repo = root / rel
     branch, commit = head_state(repo)
-    paths = [p for p in source_paths.uncommitted(repo) if source_paths.is_code(rel, p)]
+    paths = uncommitted_code(root, rel, repositories)
     overflow = len(paths) > ANCHOR_DIRTY_MAX
-    states = {} if overflow else {p: source_paths.content_state(repo, p) for p in sorted(paths)}
-    dirty = {p: s for p, s in states.items() if s is not None}
+    states = {} if overflow else code_states(repo, rel, repositories, paths)
+    dirty = {p: s for p, s in sorted(states.items()) if s is not None}
     return {"path": rel, "branch": branch, "commit": commit, "dirty": dirty,
             "dirty_overflow": overflow}, len(paths)
 
@@ -227,7 +264,7 @@ def record() -> int:
         snaps = []
         for rel in repos:
             try:
-                snaps.append(snapshot(ROOT, rel))
+                snaps.append(snapshot(ROOT, rel, repos))
             except source_paths.GitMissing:
                 raise source_paths.Refused("git is not on PATH; nothing written") from None
             except source_paths.GitFailed as e:
@@ -253,7 +290,7 @@ def record() -> int:
 
 
 # --- compare -----------------------------------------------------------------
-def moved(root: Path, entry: dict):
+def moved(root: Path, entry: dict, repositories):
     """The report lines of one recorded repository: (label, paths) pairs, the
     committed paths first, then the uncommitted ones; a repository whose
     recorded state cannot be checked gives one `unverified` label."""
@@ -266,12 +303,13 @@ def moved(root: Path, entry: dict):
             return [(f"unverified (commit {entry['commit'][:7]} is not in this clone)", [])]
         branch, commit = head_state(repo)
         committed = set(changed_between(repo, entry["commit"], commit))
-        now = set(source_paths.uncommitted(repo))
+        now = uncommitted_code(root, rel, repositories)
+        recorded = {} if entry["dirty_overflow"] else entry["dirty"]
+        current = code_states(repo, rel, repositories, {p for p in recorded if source_paths.is_code(rel, p)})
     except source_paths.GitFailed as e:
         return [(f"unverified ({e})", [])]
-    recorded = {} if entry["dirty_overflow"] else entry["dirty"]
     hits = {p for p in committed | now | set(recorded) if source_paths.is_code(rel, p)
-            and (p not in recorded or source_paths.content_state(repo, p) != recorded[p])}
+            and (p not in recorded or current[p] != recorded[p])}
     in_commits = sorted(p for p in hits if p in committed and p not in now)
     rest = sorted(hits.difference(in_commits))
     lines = []
@@ -291,7 +329,9 @@ def moved_list(root: Path) -> list:
     pairs `moved` gives it, in anchor order: the list `--compare` prints and
     `source-index.py anchors --moved` reads. Unrecorded when there is no anchor
     to use; GitMissing when there is no `git`."""
-    return [(entry["path"], moved(root, entry)) for entry in read_anchor(root)["repositories"]]
+    entries = read_anchor(root)["repositories"]
+    repositories = {e["path"] for e in entries}
+    return [(entry["path"], moved(root, entry, repositories)) for entry in entries]
 
 
 def report(lines: list, everything: bool) -> list:

@@ -1895,10 +1895,13 @@ struct Session {
     /// The pane is not on screen: the reader holds further wake-ups (see
     /// `HIDDEN_OUTPUT_WAKE`).
     output_hidden: Arc<AtomicBool>,
-    /// The pane came back on screen and has not yet had a receive, made while
-    /// shown, that found its output queue empty: what it receives until then
+    /// The pane came back on screen and has neither had a receive, made while
+    /// shown, that found its output queue empty, nor received more than could
+    /// have been queued while it was hidden: what it receives until then
     /// was written while the user could not see it (§6.6 `seen`, `reveal`).
     revealing: AtomicBool,
+    /// Output chunks received since that reveal began.
+    reveal_chunks: usize,
     /// Bytes held by synchronized output were fed by a receive that was not
     /// `seen`; cleared once the buffer is empty (§6.6 `synchronized_output`).
     synchronized_output_unseen: bool,
@@ -3297,6 +3300,7 @@ impl Session {
             output_ready,
             output_hidden,
             revealing: AtomicBool::new(false),
+            reveal_chunks: 0,
             synchronized_output_unseen: false,
             osc_string_unseen: false,
             reader_eof,
@@ -3427,8 +3431,8 @@ impl Session {
 
     /// Tell the reader whether the pane is on screen. True when it has just
     /// come back: the caller receives before painting, so it shows the
-    /// current state at once. A reveal lasts until a receive made while shown finds the queue empty
-    /// (§6.6 `reveal`); see `receive_terminal_updates`.
+    /// current state at once. A reveal lasts until a receive made while shown
+    /// finds the queue empty or has taken it past its bound (§6.6 `reveal`); see `receive_terminal_updates`.
     fn show_output(&self, shown: bool) -> bool {
         let revealed = self.output_hidden.swap(!shown, Ordering::AcqRel) && shown;
         if revealed {
@@ -3479,6 +3483,9 @@ impl Session {
     fn receive_terminal_updates(&mut self, now: Instant, received_output: &mut bool) -> bool {
         if self.output_limit_failed {
             return false;
+        }
+        if self.output_hidden.load(Ordering::Acquire) {
+            self.reveal_chunks = 0;
         }
         // A receive is seen when the pane is shown and not in its reveal.
         let receive_seen =
@@ -3560,6 +3567,18 @@ impl Session {
             }
         }
         self.replies.set_dispatch_seen(false);
+        // What was queued while the pane was hidden is at most a full queue and
+        // the chunk the reader held for it. A program that never lets the queue
+        // read empty ends its reveal once that much has been received.
+        if self.revealing.load(Ordering::Acquire) && !self.output_hidden.load(Ordering::Acquire) {
+            self.reveal_chunks += processed;
+            if self.reveal_chunks > OUTPUT_CHUNKS_PER_RECEIVE {
+                self.revealing.store(false, Ordering::Release);
+            }
+        }
+        if !self.revealing.load(Ordering::Acquire) {
+            self.reveal_chunks = 0;
+        }
         // A producer can finish after filling the queue. Ensure another pass
         // observes the disconnect when this pass used its entire allowance.
         if processed == OUTPUT_CHUNKS_PER_RECEIVE {
@@ -4114,6 +4133,11 @@ impl Session {
             status.as_deref(),
             self.failure.as_deref(),
             self.input_notice.as_deref(),
+            // A program's copy takes the notice slot; a paste it blocked must
+            // still say why Enter does nothing.
+            (self.paste_submission_blocked()
+                && self.input_notice.as_deref().is_some_and(program_copy::is_notice))
+            .then_some(PASTE_RETRY_NOTICE),
             self.keyboard_input_paused(self.keyboard_rejection_epoch)
                 .then_some(KEYBOARD_BACKPRESSURE_NOTICE),
             self.retry_waiting_for_output()

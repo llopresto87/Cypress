@@ -107,22 +107,18 @@ def find_lint():
     Reproduced during the 7.15.0 audit: from a git repo at `outer/child`, the
     walk resolved to `outer/docs/graph/graph-lint.py`.
     """
-    starts = [Path.cwd(), Path(__file__).resolve().parent]
-    seen = set()
-    for start in starts:
-        p = start
-        for _ in range(7):
-            if p in seen:
-                break
-            seen.add(p)
-            for rel in CANDIDATES:
-                if (p / rel).exists():
-                    return p / rel, p
+    # Resolve the installation directory. A linked file points into the seed.
+    # After the normal seven candidates, only probe known installation
+    # ancestors. A closer checkout ends both searches, even from a deep cwd.
+    here = Path(__file__).absolute().parent.resolve()
+    for start in (Path.cwd(), here):
+        for depth, p in enumerate((start, *start.parents)):
+            if depth < 7 or p in here.parents:
+                for rel in CANDIDATES:
+                    if (p / rel).is_file():
+                        return p / rel, p
             if _is_plant_root(p):
-                break
-            if p.parent == p:
-                break
-            p = p.parent
+                return None, Path.cwd()
     return None, Path.cwd()
 
 

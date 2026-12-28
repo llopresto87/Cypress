@@ -177,8 +177,9 @@ or exit 0.
 
 ### Contract: PARALLEL_RUNNER_FAILS_A_HUNG_SHARD_AFTER_ONE_RE_RUN
 - **Given:** a shard whose test sleeps past `--timeout 3`, with every other
-  failing id baselined, launched through a `--python` shim that counts its
-  launches
+  failing id baselined and a distinct interpreter path passed to `--python`.
+  The parent counts each successful launch of the hung shard through that
+  path, even if the child times out before executing its first instruction.
 - **When:** the runner runs it
 - **Then:** the hung shard is launched exactly twice, the run exits 1 and names
   `test_hang: timed out`, and no failing id written to `failing-ids.txt`
@@ -450,3 +451,4 @@ sections share one temporary directory.
   the case's comment, a prefix before `verbatim` once disabled the check);
   section 1's two-language parse likewise follows a defect its comment records,
   five portable pages whose shell implementations nothing parsed.
+- 2026-12-27. The timeout check counts launches in the parent. A child marker could miss a launch on a busy machine.

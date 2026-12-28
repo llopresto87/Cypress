@@ -119,4 +119,37 @@ threat_is_not_adr() {
   grep -q 'threat-model:.*needs an owner decision' "$TMP/out" || fail "missing threat model decision"
 }
 threat_is_not_adr
+# Partial migrations may already have the owner or date in frontmatter.
+# Never append a second copy, or let a stale bullet replace a recorded fact.
+partial_frontmatter() {
+  local root="$TMP/partial" d name
+  d="$root/specs"
+  mkdir -p "$d"
+  for name in match conflict done; do
+    {
+      echo '---'
+      case "$name" in
+        match) echo 'owner: acme-architect'; echo 'status:' ;;
+        conflict) echo 'status_date: 2026-03-01' ;;
+        done) echo 'status : implemented' ;;
+      esac
+      echo '---'
+      cat "$SRC/specs/SPEC-0001-old.md"
+    } > "$d/SPEC-0001-$name.md"
+  done
+  cp -R "$d" "$TMP/prior"
+  run 1 --root "$root"
+  grep -q '1 to migrate, 1 already in frontmatter, 1 need a decision' "$TMP/out" || fail "partial migration preview"
+  grep -q 'conflict.md: .*status_date' "$TMP/out" || fail "preview must name the conflicting field"
+  run 0 --root "$root" --write
+  [ "$(grep -c '^owner:' "$d/SPEC-0001-match.md")" -eq 1 ] || fail "owner duplicated"
+  [ "$(grep -c '^status:' "$d/SPEC-0001-match.md")" -eq 1 ] || fail "blank status duplicated"
+  grep -q '^status: draft$' "$d/SPEC-0001-match.md" || fail "matching facts must allow migration"
+  run 0 --root "$root" --write
+  grep -q '0 to migrate, 2 already in frontmatter, 1 need a decision' "$TMP/out" || fail "partial migration retry"
+  for name in conflict done; do
+    cmp "$TMP/prior/SPEC-0001-$name.md" "$d/SPEC-0001-$name.md" || fail "overwrote $name"
+  done
+}
+partial_frontmatter
 echo "test-status-migrate: PASS"

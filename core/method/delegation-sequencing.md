@@ -99,17 +99,13 @@ worker are `method.delegation-wave-integrity`.
 
 ## Waves: RED ahead of GREEN (`delegation.waves`)
 
-A wave is a set of increments that the plan's §9 `Depends on:` rows allow in
-flight together. `grill-lint.py --waves` prints the static schedule. The live state (what is satisfied,
-ready, in flight, held and why, the expected-red list) is one read, `python3 docs/graph/cycle.py --unit U`,
-of the plan, the spawn log, the batch record, the question files and the commits, each naming its increments. A RED and
-its GREEN are separate §9 increments, and the GREEN names the RED in `Depends
-on:`, so the RED falls in an earlier wave with no rule needed to put it there.
+`grill-lint.py --waves` packs independent §9 rows by `Depends on:`. For live readiness, holds,
+lanes and expected failures, `python3 docs/graph/cycle.py --unit U` reads the plan, spawns,
+batch record, questions and commits. Separate RED and GREEN rows link GREEN to RED by dependency.
 On the merged path (`tiers.execution-paths`) an explicitly mechanical, eligible single-contract RED and
 its own GREEN go to one implementer spawn together, once the RED is ready and
 the GREEN's other dependencies are satisfied; the RED counts as observed when
 the hand-back records it failing for the right reason before the code.
-
 **Work runs in cycles.** A RED wave writes every ready RED, spread over as many
 parallel tester spawns as `delegation.effort-scale` requires, each sized
 exactly as that scale gives it, with independent prose beside them. A GREEN
@@ -136,10 +132,14 @@ is not a RED is satisfied when it is committed after its review (the COMMIT of
 `test-first.cycle`). Whether a RED's files commit alone or with its GREEN is
 the plan's commit practice, and nothing here depends on it.
 
-An observed RED whose own GREEN has not committed holds its test and fixture
-files as a live lane (`delegation.lanes`), because its hashes are recorded and
-any other writer would break them. Two REDs that must write one test file go
-to one tester spawn, or the second waits for the first's GREEN to commit.
+An observed RED keeps its lane to the last consuming GREEN; the first landing ends expected
+failure. Hashes outlive it: any later write, a planned case too, stales verdicts. Share one
+tester or split the file; else `record-red` again with `--ruling RID` and re-review.
+
+Check `cycle.py lanes --unit U` against the handback, writer and commit. Once the writer stops,
+`cycle.py close-lane N --unit U --assignment HASH --outcome returned --evidence REF` (or
+`cancelled` or `superseded`) releases one assignment on one row, across units for legacy
+free text. Age and IDs cannot establish closure. Check each writer. Closure proves no landing.
 
 **Readiness.** A RED goes to its writer (a tester, or one implementer on the
 merged path) as soon as every increment it depends on is satisfied, its files

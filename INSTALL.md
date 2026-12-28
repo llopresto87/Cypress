@@ -180,6 +180,13 @@ assert: `environment_class` (ephemeral-test, staging, real-production or mixed; 
 decides what the release posture tolerates, build-on-host included), `commit_attribution`
 (`none` or the trailer text), `deliverable_language` and `comment_language`. Pass them at
 install time with those four flags, or fill the section by hand before grow or graft.
+When those flags or a missing key change an existing index, the installer saves
+its original bytes in `index.md.bak-<timestamp>`. A `FACTS-FILLED` audit result
+means the facts edit alone accounts for the change. Review the values with
+the owner. Lines the installer does not recognise under `plant:` stay as they
+are. If it reports `plant facts not written`, the map was too ambiguous to edit
+(two `plant:` blocks, a repeated fact, a list or an inline map) and the index is
+unchanged: keep one `plant:` block with one line per fact and rerun.
 
 Two more decisions are the owner's, asked before a run, not settled during
 one: `--legal-corpus yes|no`, which places the whole legal corpus or
@@ -371,7 +378,8 @@ verified the upgrade. Rehearse with `python3 tools/graft-run.py "$PLANT" . --sta
 from the seed. Keep the pre-install ledger base. Review
 `python3 tools/graft-shapes.py "$PLANT"` even if the stamp is current.
 Resolve required changes under [record migration](protocols/graft.md#shape-migration-plant-authored-artifacts-whose-form-the-seed-has-changed).
-Include the [v14 plan review](#upgrading-to-v14) in the proposal.
+Include the [v14 plan review](#upgrading-to-v14) in the proposal,
+including on plants already running 14.0.
 After the owner ratifies it, follow [Phase 7](protocols/graft.md#phase-7-apply-verify-and-stamp-graftintegrity-gates-authoring-class-authors-session-gates)
 for placement with `--keep-diverged`, engine adoption and the remaining gates.
 On the applied plant, as on a new plant at the end of growth, check
@@ -396,9 +404,38 @@ or update them yourself.
 
 ### Upgrading to v14
 
+Review the rehearsal copy first. In the private `graft-shapes.py` report,
+check the proposed changes against the plan and the specifications.
+
+- In §0, graft proposes missing `Design readiness` and `Build sheets`
+  lines from the next whole number after the largest existing increment.
+  For example, after `12b` the proposal starts at `13`. At the next
+  planning pass, confirm the first new or reopened row. If you reopen
+  `12b`, include it explicitly. Review the affected rows and complete
+  required sheets and design records before dispatch. Split mixed phases
+  into separate rows with `Phase: RED`, `Phase: GREEN` or `Phase: prose`.
+- In `docs/graph/specs/index.md`, check each proposed status against its
+  specification. The index follows the canonical file. Graft cannot
+  promote a draft or supply missing evidence. Resolve ambiguous IDs or
+  annotated status cells by hand.
+- Use `python3 tools/graft-shapes.py "$PLANT" --json` to locate duplicate
+  dispatch IDs and older task references by row. Compare them with the
+  actual handbacks and commits. Graft leaves reservations and logs intact.
+
+Apply a migration only after the steward ratifies the exact diff. Use the
+reviewed digest with `--apply "$DIGEST" --steward-ratified --backup-dir "$BACKUP"`
+as described in [record migration](protocols/graft.md#shape-migration-plant-authored-artifacts-whose-form-the-seed-has-changed).
+Choose a new backup directory outside both trees. If the digest changes,
+review the new proposal. Survey again after applying it.
+
+For Claude Code, the survey can propose changing the original compact
+recovery matcher from `Read|Skill` to `Read|Skill|Bash` on `PostToolUse`.
+Review customized entries by hand and preserve local hooks. Follow the
+[recovery instructions](integrations/claude-code/README.md#recovery-after-compaction)
+when a required source changed or the hook could not check its revision.
+
 Check [test ownership and prior decisions](protocols/graft.md#decision-flow-migration-and-test-ownership)
-even if the plant already runs v13. Review the proposed changes on the
-rehearsal copy first.
+even if the plant already runs v13.
 
 1. Match pending tests in each specification's §10 to the plan's §9 rows.
    Keep tests that protect real behavior. If a single test covers several
@@ -420,10 +457,14 @@ applied plant. Replace `UNIT` with each affected unit of work in turn.
 ```sh
 python3 docs/graph/spec-lint.py
 python3 docs/graph/grill-lint.py
+python3 docs/graph/cycle.py lanes --unit UNIT
 python3 docs/graph/cycle.py --unit UNIT --next
 ```
 
-Check the proposed workers against the updated plan. A shipped bug needs
+Check the proposed workers against the updated plan. [Close a reservation](DOCUMENTATION.md#the-cycle-driver-reads-the-cycles-state)
+only with evidence that its writer stopped. Before implementing an approved
+[whole spec](DOCUMENTATION.md#checking-a-whole-specification), record the
+scope and integration command with `start-spec`. A shipped bug needs
 independent regression coverage even if the fix takes a single edit.
 The [manual](DOCUMENTATION.md#green-runs-its-own-tests) explains the narrow
 exception for mechanical work. If your CI uses copies of optional tools,

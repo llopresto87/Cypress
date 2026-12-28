@@ -226,6 +226,10 @@ unchanged either way: the required fields live with the increment, in whichever
 file holds it, and `grill-lint.py` refuses an index row with no file, a file no
 row points at, and an increment defined twice.
 
+An increment that removes a file names it on a `Files deleted:` line as well
+as under `Files touched:`; a review cannot be bound to an undeclared missing
+file.
+
 Keep existing IDs when splitting work. A numeric ID may take a lowercase
 suffix with digits, such as `12b3`. Use the full ID in its heading, ledger
 row and dependencies. Keep a single value for each field. A repeated label

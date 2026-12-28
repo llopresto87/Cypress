@@ -692,3 +692,36 @@ fn an_osc_string_opened_in_a_seen_parse_is_seen_and_the_mark_ends_with_its_strin
 
     assert!(wrong.is_empty(), "a copy opened and ended in seen parses was not seen:\n{}", wrong.join("\n"));
 }
+
+#[test]
+#[ignore = "requires PTY access outside the macOS build sandbox"]
+fn a_reveal_ends_under_output_that_never_lets_the_queue_read_empty() {
+    // A program that redraws without pause keeps its queue from reading empty.
+    // The reveal is for what was queued while hidden, which is bounded by the
+    // queue, not for everything the program writes from then on.
+    let mut fed = Fed::new();
+    fed.turn(false, false);
+    for _ in 0..OUTPUT_CHUNKS_PER_RECEIVE * 2 + 8 {
+        fed.queue(b"filler\r\n");
+    }
+    fed.queue(&osc52("c", &base64(b"SHOWN"), BEL));
+    fed.turn(true, false); // the reveal receive
+    fed.turn(true, true); // past everything that could have been queued while hidden
+    assert_eq!(fed.store(), None);
+    fed.turn(true, true);
+    assert_eq!(fed.store(), Some(("SHOWN".into(), true)), "the reveal never ended");
+}
+
+#[test]
+#[ignore = "requires PTY access outside the macOS build sandbox"]
+fn a_program_copy_notice_never_hides_a_blocked_paste() {
+    let mut fed = Fed::new();
+    for outcome in [Ok(()), Err(program_copy::Refusal::TooLarge)] {
+        fed.session.block_paste_submission();
+        fed.session.input_notice = Some(PASTE_RETRY_NOTICE.into());
+        fed.session.note_program_copy(outcome);
+        let label = fed.session.status_label();
+        assert!(label.contains(PASTE_RETRY_NOTICE), "{outcome:?} hid the blocked paste: {label}");
+        assert_eq!(label.matches(PASTE_RETRY_NOTICE).count(), 1);
+    }
+}

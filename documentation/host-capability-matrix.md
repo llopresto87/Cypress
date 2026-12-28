@@ -473,8 +473,10 @@ without running the anchor comparison.
   [delegation node](../core/method/delegation-briefs.md#every-brief-carries-the-graph-discipline).
   The Claude adapter also requests a handoff at `PreCompact` and sends
   [recovery context](../integrations/claude-code/README.md#recovery-after-compaction)
-  at `SessionStart` on compact. `PostToolUse` and `InstructionsLoaded` supply
-  file references. **Fixture-tested** with synthetic events. Live activation,
+  at `SessionStart` on compact. In the main session, `InstructionsLoaded`
+  and `PostToolUse` (`Read`, `Skill` and supported local `Bash` reads)
+  supply file references. Recovery flags changed or unverified revisions
+  and lists sources from the recent plan and brief separately from reads. **Fixture-tested** with synthetic events. Live activation,
   summary quality and worker recovery remain unverified.
 - **opencode**: `install_opencode()` in `install.sh` places the three cores
   in `.opencode/hooks/` and the plugin `.opencode/plugins/cypress.ts`, which

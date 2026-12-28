@@ -150,9 +150,8 @@ CHECK=0
 TOOLS=()
 # D2 state (see place_file and place_graph_machinery below): TRACK_RECREATION
 # is armed only while place_graph_machinery is placing seed-owned graph nodes;
-# PRIOR_INSTALL is snapshotted once, before this run writes anything, from the
-# one reliable signal that a plant carried the seed before this run —
-# .cypress/seed.json already on disk. Together they tell "this destination did
+# PRIOR_INSTALL is snapshotted before the first write from the stamp or
+# an existing protocol. Together they tell "this destination did
 # not exist" apart from "this plant never had it" (silence — a fresh install)
 # vs. "this plant had it and lost it" (worth naming).
 TRACK_RECREATION=0
@@ -919,8 +918,17 @@ KERNEL_MODE=""
 HUB_COST_TOLD=0
 place_composed_kernel() {
     local dest="$1" staged filed=0
+    if [[ $HUB_COST_TOLD -eq 0 ]]; then
+        HUB_COST_TOLD=1
+        log "  compose mode's cost: a host that reads only AGENTS.md never sees the seed kernel."
+        log "  Claude Code imports the hub. Codex and OpenCode need their parent hooks active."
+    fi
     case "${dest##*/}" in
         CLAUDE.md)
+            if kept_class "$dest" >/dev/null; then
+                log "kernel: kept the plant's kernel CLAUDE.md (--keep-diverged)"
+                return
+            fi
             staged="$(stage kernel/CLAUDE.md)"
             place_state <(printf '%s\n\n' "$COMPOSE_IMPORT"; cat "$SEED_ROOT/core/AGENTS.md") "$staged"
             # A CLAUDE.md the plant wrote is migration work, as in replace mode;
@@ -938,11 +946,6 @@ place_composed_kernel() {
             log "kernel: AGENTS.md is the plant's instruction hub and is left as it is (compose mode)"
             ;;
     esac
-    if [[ $HUB_COST_TOLD -eq 0 ]]; then
-        HUB_COST_TOLD=1
-        log "  compose mode's cost: a host that reads only AGENTS.md never sees the seed kernel."
-        log "  Claude Code imports the hub. Codex and OpenCode need their parent hooks active."
-    fi
 }
 
 # place_kernel DEST
@@ -1599,6 +1602,12 @@ PY
 check_claude_projections() {
     local dest="$PROJECT_DIR/.claude/agents" home="$PROJECT_DIR/docs/graph/agents"
     local rendered f name want stale=() rc=0
+    if [[ "$_recorded_tools" == *" claude-code "* || " ${TOOLS[*]} " == *" claude-code "* ]]; then
+        if [[ ! -d "$home" || ! -d "$dest" ]]; then
+            warn "claude-code agents are STALE: need both docs/graph/agents/ and .claude/agents/. Restore the graph home first, then run install.sh claude-code --recompose-agents"
+            rc=1
+        fi
+    fi
     if [[ -d "$dest" && -d "$home" ]]; then
         rendered="$(stage claude-check/agents)"
         render_claude_agents "$rendered" || exit 1
@@ -1628,6 +1637,11 @@ check_claude_projections() {
         fi
     fi
     check_claude_skill_projections || rc=1
+    # Phase 7 separates successful projection checks from a failed context
+    # hook in the same --check invocation. Do not claim an unselected host.
+    if [[ $rc -eq 0 && ( "$_recorded_tools" == *" claude-code "* || " ${TOOLS[*]} " == *" claude-code "* ) ]]; then
+        log "--check: claude-code projections verified."
+    fi
     return $rc
 }
 
@@ -1639,7 +1653,11 @@ check_claude_projections() {
 # The remedy re-projects from the nodes and never writes one.
 check_claude_skill_projections() {
     local dest="$PROJECT_DIR/.claude/skills" home="$PROJECT_DIR/docs/graph/skills" f name stale=()
-    [[ -d "$dest" && -d "$home" ]] || return 0
+    if [[ ! -d "$home" || ! -d "$dest" ]]; then
+        [[ "$_recorded_tools" == *" claude-code "* || " ${TOOLS[*]} " == *" claude-code "* ]] || return 0
+        warn "claude-code skills are STALE: need both docs/graph/skills/ and .claude/skills/. Restore the graph home first, then run install.sh claude-code --recompose-agents"
+        return 1
+    fi
     for f in "$home"/*.md; do
         [[ -f "$f" ]] || continue
         name="${f##*/}"; name="${name%.md}"
@@ -1778,7 +1796,10 @@ check_opencode_lead_list() {
 # differs from its node or is missing is stale. Writes nothing.
 check_opencode_skill_projections() {
     local dest="$PROJECT_DIR/.opencode/skills" home="$PROJECT_DIR/docs/graph/skills" f name stale=()
-    [[ -d "$dest" && -d "$home" ]] || return 0
+    if [[ ! -d "$home" || ! -d "$dest" ]]; then
+        warn "opencode skills are STALE: need both docs/graph/skills/ and .opencode/skills/. Restore the graph home first, then run install.sh opencode --recompose-agents"
+        return 1
+    fi
     for f in "$home"/*.md; do
         [[ -f "$f" ]] || continue
         name="${f##*/}"; name="${name%.md}"
@@ -2523,8 +2544,12 @@ place_graph_scaffold() {
     # docs/graph/worth-baseline.txt, is the plant's own and never placed), so it
     # fast-forwards like the router.
     place_file "$SEED_ROOT/tools/worth-check.py" "$g/worth-check.py"
+    local index_backup=""
+    if [[ -e "$g/index.md" || -L "$g/index.md" ]]; then
+        index_backup="$(bak_path "$g/index.md")" || die "cannot name an index backup"
+    fi
     place_if_missing "$SEED_ROOT/templates/knowledge-graph/index.md" "$g/index.md"
-    fill_plant_facts "$g/index.md"
+    fill_plant_facts "$g/index.md" "$index_backup"
     log "  run /initialize — it forks on whether this target has source to scout:"
     log "    source present -> protocol.grow (author the graph from that evidence)"
     log "    empty repo     -> protocol.from-scratch (nine-phase bootstrap)"
@@ -2537,7 +2562,7 @@ place_graph_scaffold() {
 # overwritten. Whatever is still a placeholder afterwards is named as a NEXT
 # STEP, because an agent otherwise re-asks or guesses it.
 fill_plant_facts() {
-    local idx="$1" out_log
+    local idx="$1" backup="$2" out_log
     out_log="$(stage "plant-facts.log")"
     # Three states, not two. A project grown before the `plant:` block existed
     # has no block at all — no placeholder line to match — and the old code
@@ -2556,17 +2581,14 @@ fill_plant_facts() {
     PLANT_ENV="${PLANT_ENV:-}" PLANT_ATTR="${PLANT_ATTR:-}" \
         PLANT_DLANG="${PLANT_DLANG:-}" PLANT_CLANG="${PLANT_CLANG:-}" \
         PROJECT_DIR="$PROJECT_DIR" \
-        run_python - "$idx" "$SEED_ROOT/templates/knowledge-graph/index.md" \
+        run_python -IB - "$idx" "$SEED_ROOT" "$backup" \
         > "$out_log" <<'PYEOF' || die "could not write the plant: block into $idx"
-import os, re, sys
+import os, stat, sys, tempfile
 from pathlib import Path
 
-KEYS = ("environment_class", "commit_attribution",
-        "deliverable_language", "comment_language")
-VALUES = dict(zip(KEYS, (os.environ.get(v, "").strip() for v in
-                         ("PLANT_ENV", "PLANT_ATTR", "PLANT_DLANG", "PLANT_CLANG"))))
-
-idx, template = Path(sys.argv[1]), Path(sys.argv[2])
+idx, seed = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path.insert(0, str(seed / "tools"))
+import plant_facts
 
 # docs/graph/index.md is PLANT-OWNED, and this is the one place the installer
 # rewrites it in place rather than through place_file. write_text() FOLLOWS a
@@ -2588,86 +2610,31 @@ if idx.is_symlink():
               f"project, then re-run.", file=sys.stderr)
         sys.exit(3)
 
-text = idx.read_text(encoding="utf-8")
-FM = re.compile(r"\A---\n(.*?)\n---\n", re.S)
-
-
-def block_from_template():
-    """The canonical `plant:` block, taken from the index template so the
-    placeholder vocabulary is not restated here."""
-    m = FM.search(template.read_text(encoding="utf-8")) if template.is_file() else None
-    if m:
-        b = re.search(r"^plant:\n(?:[ \t]+\S.*\n)+", m.group(1) + "\n", re.M)
-        if b:
-            return b.group(0)
-    return ("plant:\n"
-            "  environment_class: <ephemeral-test | staging | real-production | mixed>\n"
-            "  commit_attribution: <none | trailer text>\n"
-            "  deliverable_language: <bcp47>\n"
-            "  comment_language: <bcp47>\n")
-
-
-log = []
-m = FM.search(text)
-if m is None:
-    front, body, had_fm = "", text, False
-else:
-    front, body, had_fm = m.group(1) + "\n", text[m.end():], True
-
-if not re.search(r"^plant:\s*$", front, re.M):
-    front = front.rstrip("\n") + "\n" if front.strip() else ""
-    if not re.search(r"^grown:", front, re.M):
-        front = "grown: false\n" + front
-    front += block_from_template()
-    log.append("  plant: block was missing — created it in docs/graph/index.md")
-
-still_unset = []
-for key in KEYS:
-    want = VALUES[key]
-    km = re.search(rf"^(\s+){key}:[ \t]*(.*)$", front, re.M)
-    if km is None:
-        # The block predates this key. Append it in the template's own words,
-        # after the last key already present, so the block keeps the canonical
-        # shape instead of gaining an invented placeholder in an odd place.
-        tpl = re.search(rf"^\s+{key}:[ \t]*(.*)$", block_from_template(), re.M)
-        ph = tpl.group(1).strip() if tpl else "<unset>"
-        last = None
-        for prior in KEYS:
-            pm = re.search(rf"^\s+{prior}:[ \t]*.*$", front, re.M)
-            if pm:
-                last = pm
-        at = last.end() if last else re.search(r"^plant:[ \t]*$", front, re.M).end()
-        front = front[:at] + f"\n  {key}: {ph}" + front[at:]
-        km = re.search(rf"^(\s+){key}:[ \t]*(.*)$", front, re.M)
-    current = km.group(2).strip()
-    placeholder = current.startswith("<") or current == ""
-    if want and placeholder:
-        front = front[:km.start()] + f"{km.group(1)}{key}: {want}" + front[km.end():]
-        log.append(f"  plant fact {key} set to {want}")
-    elif want:
-        log.append(f"  plant fact {key} already declared as {current}; "
-                   f"--{key.replace('_', '-')} ignored")
-    elif placeholder:
-        still_unset.append(key)
-
-new = ("---\n" + front.rstrip("\n") + "\n---\n" +
-       ("" if had_fm or body.startswith("\n") else "\n") + body)
-if new != text:
-    # os.replace, never write_text: an in-place write follows a HARDLINK, and a
-    # hardlink is not a symlink so the is_symlink() guard above never sees it.
-    # Verified: `ln /outside/secret.md <target>/docs/graph/index.md` then a
-    # re-install wrote the plant-facts block into the outside file, exit 0, no
-    # warning. Renaming a staged file onto the path breaks the link instead —
-    # which is why place_file, whose idiom is mv-then-cp, was never vulnerable.
-    # An INTERNAL symlink is the plant's own business and must still receive the
-    # facts in the real file behind it, so resolve it first (the escaping case
-    # already died above). A HARDLINK is not a symlink, so this leaves `target`
-    # as the path itself and os.replace gives it a fresh inode — which is what
-    # stops the write reaching a file outside the target.
-    _target = idx.resolve() if idx.is_symlink() else idx
-    _tmp = _target.with_name(_target.name + ".plantfacts.tmp")
-    _tmp.write_text(new, encoding="utf-8")
-    os.replace(_tmp, _target)
+values = dict(zip(plant_facts.KEYS, (os.environ.get(v, "").strip() for v in
+                  ("PLANT_ENV", "PLANT_ATTR", "PLANT_DLANG", "PLANT_CLANG"))))
+target = idx.resolve()
+original = target.read_bytes()
+template = (seed / "templates/knowledge-graph/index.md").read_text(encoding="utf-8")
+try:
+    text, log, still_unset = plant_facts.fill(original.decode("utf-8"), template, values)
+except ValueError as exc:
+    sys.exit(f"docs/graph/index.md: {exc}")
+new = text.encode("utf-8")
+if new != original:
+    # Preserve the old bytes for an existing plant. Create both files exclusively.
+    # A same-directory rename updates an internal link's target without writing
+    # through a hard link. Never widen the original file's permissions.
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete_on_close=False) as staged:
+        staged.write(new)
+        os.fchmod(staged.fileno(), stat.S_IMODE(target.stat().st_mode) & 0o777)
+        staged.close()
+        if target.read_bytes() != original:
+            sys.exit("docs/graph/index.md changed while preparing plant facts; retry")
+        if sys.argv[3]:
+            with open(sys.argv[3], "xb", opener=lambda p, flags: os.open(p, flags, 0o600)) as backup:
+                backup.write(original)
+            log.append(f"  previous index saved at {sys.argv[3]}")
+        os.replace(staged.name, target)
 
 if still_unset:
     log.append("")
@@ -3803,11 +3770,11 @@ SEED_VERSION="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p
 
 # The kernel mode: this run's flag, else the mode the stamp records (the
 # owner's decision survives silence, DECISIONS_SURVIVE_SILENCE), else replace.
+RECORDED_KERNEL_MODE="$(stamp_field "$PROJECT_DIR/.cypress/seed.json" kernel_mode)"
 case "${KERNEL_MODE_FLAG:-}" in
     compose) KERNEL_MODE=compose ;;
     replace) KERNEL_MODE="" ;;
-    *) [[ "$(stamp_field "$PROJECT_DIR/.cypress/seed.json" kernel_mode)" == compose ]] \
-           && KERNEL_MODE=compose ;;
+    *) [[ "$RECORDED_KERNEL_MODE" == compose ]] && KERNEL_MODE=compose ;;
 esac
 # The lead prompt-cache opt-in, resolved the same way; the default writes nothing.
 PROMPT_CACHE_TTL=""
@@ -3855,7 +3822,7 @@ report_recreated_nodes() {
     while IFS= read -r rel; do uniq+=("$rel"); done < <(recreated_nodes_sorted)
     log ""
     log "NOTICE — ${#uniq[@]} seed-owned graph node(s) were RE-CREATED: this plant"
-    log "  already carried the seed (.cypress/seed.json predates this run) but was"
+    log "  already carried the seed (a stamp or installed protocols) but was"
     log "  missing them. The seed owns this machinery and fast-forwards it back —"
     log "  correct behaviour — but if any of these was a DELIBERATE deletion, that"
     log "  deletion was just reverted with no other trace. Re-apply it or ratify it"
@@ -4013,7 +3980,7 @@ for rel in (".claude/settings.json", ".github/hooks/route.json", ".github/hooks/
     if rel == ".claude/settings.json" and any((root / ".claude" / name).is_file()
                                                for name in ("compact-hook.py", "output-styles/orchestrator.md")):
         for event, required in (("PreCompact", {"auto", "manual"}), ("SessionStart", {"compact", "clear"}),
-                                ("PostToolUse", {"Read", "Skill"}),
+                                ("PostToolUse", {"Read", "Skill", "Bash"}),
                                 ("InstructionsLoaded", {"path_glob_match", "nested_traversal", "include"})):
             if not any(isinstance(entry, dict) and required <= set(str(entry.get("matcher", "")).split("|"))
                        and any(isinstance(h, dict) and h.get("type") == "command"
@@ -4469,6 +4436,12 @@ if [[ " ${expanded[*]} " == *" codex "* ]]; then prepare_codex; fi
 
 if [[ $KEEP_DIVERGED -eq 1 && $PRIOR_INSTALL -eq 1 ]]; then
     keep_diverged_paths
+    # The ledger describes the installed layout. In compose mode it omits
+    # the team's hub. Replace would retire that hub while keeping its importer.
+    if [[ "$RECORDED_KERNEL_MODE" == compose && "$KERNEL_MODE" != compose ]] &&
+       kept_class "$PROJECT_DIR/CLAUDE.md" >/dev/null; then
+        die "refusing --kernel-mode replace with --keep-diverged: keeping the customized CLAUDE.md while replacing its AGENTS.md hub risks a self-import. Keep --kernel-mode compose or reconcile the local edits before switching. Nothing has been written."
+    fi
 fi
 
 for tool in "${expanded[@]}"; do

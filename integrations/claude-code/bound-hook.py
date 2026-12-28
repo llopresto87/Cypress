@@ -89,8 +89,12 @@ BLOCKING_PRONE = [
     ("pipe to shell", r"(?:bash|sh|zsh|dash)(?:\s+-\S+)*\s*$", None, True),
 ]
 
-# Where a new command word can begin: after a separator, or after a prefix word.
-SEPARATOR = re.compile(r"\|\||&&|\$\(|[;\n|&(){}`]")
+# Split jobs on shell operators, keeping redirects (2>&1, &>log) intact.
+# Grouping also starts command words, but keep e.g. $(cat job.pid) visible
+# to the enclosing command's exemption.
+# `>|` is a redirect that overrides noclobber, not a pipe.
+SEPARATOR = re.compile(r"\|\||&&|\|&|[;\n]|(?<!>)\||(?<![<>])&(?!>)|\Z")
+GROUP = re.compile(r"\$\(|[(){}`]")
 
 # Words that stand in front of the real command without being it. `timeout`
 # is one of them, and seeing it here is what marks the position as bounded.
@@ -112,43 +116,20 @@ PREFIX_WORD = re.compile(
 PATH_PREFIX = re.compile(r"(?:[A-Za-z0-9_.~${}+-]*/)+")
 
 # Detached launch: hangup escaped, backgrounded, output durable, pid recorded.
-BACKGROUND = re.compile(r"(?<![>&])&(?!&)")
-REDIRECT = re.compile(r">>?\s*(?![&\s])[^\s;|&]+")
-PID_RECORDED = re.compile(r"\$!\s*>>?\s*\S+|--pid(?:file)?\b|\bpid[-_]?file\b")
+REDIRECT = re.compile(r">[>|]?\s*(?![&\s|])[^\s;|&]+")
+PID_OPTION = re.compile(r"--pid(?:file)?\b|\bpid[-_]?file\b")
+PID_RECORDED = re.compile(r"\$!\s*>[>|]?\s*[^\s;|&]+")
 
 
 # `bash -c "..."`, `sh -c '...'` and `eval "..."` run their payload: the payload
 # is inspected in place of the wrapper, so a bound on the wrapper still counts.
+# The wrapper may follow a launcher this guard does not parse (`flock`,
+# `xargs`, `find -exec`); `run.sh -c` is that script's own option.
 WRAPPER = re.compile(
-    r"""\b(?:bash|sh|zsh|dash)\s+(?:-[A-Za-z]+\s+)*-c\s+|\beval\s+"""
+    r"""(?<![\w.-])(?:(?:bash|sh|zsh|dash)\s+(?:-[A-Za-z]+\s+)*-c\s+|eval\s+)"""
 )
+PRINTER = re.compile(r"\s*(?:echo|printf)\b")
 QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"|\'[^\']*\'')
-
-
-def unwrap(cmd, depth=0):
-    """Replace every shell wrapper plus its quoted payload with the payload."""
-    if depth > 4:
-        return cmd
-    out, pos, changed = [], 0, False
-    while True:
-        m = WRAPPER.search(cmd, pos)
-        if not m:
-            out.append(cmd[pos:])
-            break
-        q = QUOTED.match(cmd, m.end())
-        if not q:
-            out.append(cmd[pos:m.end()])
-            pos = m.end()
-            continue
-        body = q.group(0)[1:-1]
-        if q.group(0)[0] == '"':
-            body = re.sub(r"\\(.)", r"\1", body)
-        out.append(cmd[pos:m.start()])
-        out.append(body)
-        pos = q.end()
-        changed = True
-    new = "".join(out)
-    return unwrap(new, depth + 1) if changed else new
 
 
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n")
@@ -170,77 +151,131 @@ def masked(cmd):
     return QUOTED.sub(lambda m: " " * len(m.group(0)), cmd)
 
 
-def command_positions(cmd):
-    """Every offset where a command word starts, with whether a bound is in
-    scope at that offset. A bound is in scope when a `timeout` prefix word was
-    consumed earlier in the same segment."""
-    starts = [0] + [m.end() for m in SEPARATOR.finditer(cmd)]
-    found = {}
+def segments(cmd):
+    """Keep the original spelling beside each masked command and its terminator."""
+    text = masked(cmd).replace("\\\n", "  ")
+    start = 0
+    for end in SEPARATOR.finditer(text):
+        visible = text[start:end.start()]
+        if visible.strip() and not visible.lstrip().startswith("#"):
+            yield cmd[start:end.start()], visible, end.group()
+        start = end.end()
+
+
+def command_positions(cmd, detached):
+    """Walk prefixes within this step. Only a launcher can use its log and pid."""
+    starts = [0] + [m.end() for m in GROUP.finditer(cmd)]
     for start in starts:
         pos, bounded = start, False
         while True:
             while pos < len(cmd) and cmd[pos].isspace():
                 pos += 1
-            found[pos] = found.get(pos, False) or bounded
+            yield start, pos, bounded
+            path = PATH_PREFIX.match(cmd, pos)
+            if path:
+                yield start, path.end(), bounded
             m = PREFIX_WORD.match(cmd, pos)
-            if not m or m.end() == pos:
+            if not m:
                 break
-            if cmd[pos:m.end()].startswith("timeout"):
+            word = m.group().split()[0]
+            if word == "timeout" or (detached and word in ("setsid", "nohup")):
                 bounded = True
             pos = m.end()
-    return sorted(found.items())
 
 
-def is_detached(cmd):
-    return bool(
-        ("setsid" in cmd or "nohup" in cmd)
-        and BACKGROUND.search(cmd)
-        and REDIRECT.search(cmd)
-        and PID_RECORDED.search(cmd)
-    )
+def logged_jobs(steps):
+    """Match a pid write to the latest background job, even across a foreground step."""
+    recorded = set()
+    pending = None
+    for i, (step, _, end) in enumerate(steps):
+        if pending is None and end != "&":
+            continue
+        # Quoted filenames count as words. Redirects inside quoted data do not.
+        words = QUOTED.sub(lambda m: "$!" if m.group() == '"$!"' else "_", step)
+        if pending is not None and PID_RECORDED.search(words):
+            recorded.add(pending)
+            pending = None
+        if end == "&":
+            # A new job replaces $! even if it has no log of its own.
+            pending = None
+            if REDIRECT.search(words):
+                if PID_OPTION.search(words):
+                    recorded.add(i)
+                else:
+                    pending = i
+    return recorded
 
 
-def first_hit(cmd):
-    """The earliest blocking-prone occurrence that nothing excuses, as
-    (offset, name, boundable). Scans the quote-masked text."""
-    text = masked(cmd)
-    for pos, bounded in command_positions(text):
-        offsets = [pos]
-        p = PATH_PREFIX.match(text, pos)
-        if p and p.end() > pos:
-            offsets.append(p.end())
-        for off in offsets:
-            tail = text[off:]
+def wrapper_body(step, pos):
+    wrapper = WRAPPER.match(step, pos)
+    quoted = QUOTED.match(step, wrapper.end()) if wrapper else None
+    if not quoted:
+        return None
+    body = quoted.group()[1:-1]
+    if quoted.group()[0] == '"':
+        body = re.sub(r"\\(.)", r"\1", body)
+    return body
+
+
+def encloses(text, start, pos):
+    """Whether the group opening at `start` is still open at `pos`."""
+    if not start:
+        return True
+    level = 0
+    for char in text[start:pos]:
+        level += (char in "({") - (char in ")}")
+        if level < 0:
+            return False
+    return text[start - 1] in "({"
+
+
+def first_hit(cmd, inherited=False, depth=0):
+    """Return the first unexcused (command, name, boundable) in source order."""
+    steps = list(segments(cmd))
+    recorded = logged_jobs(steps)
+    piped = False
+    for i, (step, text, end) in enumerate(steps):
+        positions = list(command_positions(text, i in recorded))
+        for start, pos, bounded in positions:
+            covered = inherited or bounded
+            # A shell runs the entire quoted script under its own bound.
+            # Flattening it would lose that bound at the first separator.
+            body = wrapper_body(step, pos) if depth < 5 else None
+            if body is not None:
+                hit = first_hit(body, covered, depth + 1)
+                if hit:
+                    return hit
+                continue
+            tail = text[pos:]
             for name, match, exempt, boundable in BLOCKING_PRONE:
-                if not re.match(match, tail):
+                if boundable and covered:
                     continue
-                if name == "pipe to shell" and not text[:pos].rstrip().endswith("|"):
+                if name == "pipe to shell" and not piped:
                     continue
-                if exempt and re.match(exempt, tail):
+                if not re.match(match, tail) or (exempt and re.match(exempt, tail)):
                     continue
-                if boundable and bounded:
+                group = GROUP.search(text, pos)
+                segment = step[start:group.start() if group else None]
+                return segment.strip(), name, boundable
+        # Wrappers that are not at a command position above.
+        if depth < 5 and not PRINTER.match(text):
+            seen = {pos for _, pos, _ in positions}
+            for wrapper in WRAPPER.finditer(text):
+                at = wrapper.start()
+                body = None if at in seen else wrapper_body(step, at)
+                if body is None:
                     continue
-                return off, name, boundable
+                covered = inherited or any(
+                    bounded for start, pos, bounded in positions
+                    if pos <= at and encloses(text, start, at))
+                hit = first_hit(body, covered, depth + 1)
+                if hit:
+                    return hit
+        piped = end in ("|", "|&")
     return None
 
 
-def segment_of(cmd, offset):
-    """The offending command on its own, without its neighbours."""
-    text = masked(cmd)
-    start = 0
-    for m in SEPARATOR.finditer(text):
-        if m.end() <= offset:
-            start = m.end()
-    end = len(cmd)
-    for m in SEPARATOR.finditer(text):
-        if m.start() > offset:
-            end = m.start()
-            break
-    return cmd[start:end].strip()
-
-
-def reason(cmd, offset, name, boundable):
-    seg = segment_of(cmd, offset) or cmd.strip()
+def reason(seg, name, boundable):
     tag = re.sub(r"[^A-Za-z0-9]+", "-", name).strip("-") or "job"
     lines = [
         "[bound-hook] BLOCKED: `%s` is blocking-prone (%s) and carries no bound."
@@ -277,15 +312,10 @@ def main():
     cmd = (payload.get("tool_input") or {}).get("command")
     if not isinstance(cmd, str) or not cmd.strip():
         return 0
-    if is_detached(cmd):
-        cmd = unwrap(cmd); hit = first_hit(cmd)
-        # A detached launch excuses the boundable patterns only.
-        if hit is None or hit[2]:
-            return 0
-    cmd = unwrap(cmd); hit = first_hit(cmd)
+    hit = first_hit(cmd)
     if hit is None:
         return 0
-    sys.stderr.write(reason(cmd, *hit) + "\n")
+    sys.stderr.write(reason(*hit) + "\n")
     return 2
 
 

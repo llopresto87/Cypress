@@ -88,9 +88,9 @@ Suppose customers have already hit this bug. The tester checks whether an existi
 
 1. If the request is vague, the session narrows it down with you.
 2. It writes a specification: what the user sees, what the system must do, and how each part will be checked.
-3. It adds the work to the project's plan, in small steps.
+3. It adds the work to the project's plan in small steps. For a [whole specification](DOCUMENTATION.md#checking-a-whole-specification), it records the approved scope and test command before implementation.
 4. When a new test is needed, a tester sees it fail before the implementer writes the code. Only an explicitly marked, low-risk mechanical change to one contract can combine those jobs. A separate reviewer checks each change. Security joins in for sensitive work.
-5. The full test suite runs once, when the batch is finished.
+5. The full test suite runs once when the batch is finished. Before reporting the whole feature complete, the session checks every planned change and review and runs the approved integration tests on the combined code.
 6. What was learned goes into the notes, and you get a summary with one suggested next step.
 
 These steps describe what the agent is told to do. [What it does not do](#what-it-does-not-do) explains how much of that is guaranteed.
@@ -134,7 +134,7 @@ Your source code, git history, `.gitignore` and CI are not touched.
 
 ## Keeping it up to date
 
-**Upgrade** by pasting [`GRAFT_PROMPT.md`](GRAFT_PROMPT.md) from the new version into a session. It commits first, backs up what it replaces, keeps everything your project wrote, and shows you the result to approve. A few steps cannot be fully undone, and it lists them.
+**Upgrade** by pasting [`GRAFT_PROMPT.md`](GRAFT_PROMPT.md) from the new version into a session. It shows you the proposed changes for approval, commits the starting state and backs up what it replaces. Check any proposed plan boundaries and corrections to the specification index. A few steps cannot be fully undone, and it lists them.
 
 When [upgrading to v14](INSTALL.md#upgrading-to-v14), check who owns the unfinished tests in your plan before resuming work. A tester now writes them by default.
 

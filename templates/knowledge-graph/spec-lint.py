@@ -39,7 +39,8 @@ contract needs, so a worker briefed on a slug loads that and not the whole
 spec: the `### Contract:` or `### Failure:` block up to the next heading of
 the same or a higher level, the slug's §10 row(s) each under its table
 header, and with --refs `file:line` pointers to the §6/§7 headings the block
-cites (pointers, never their text). --lines prints `file:start-end` ranges
+cites. --body adds matching §9 criteria and the bounded text of each
+reference, once per source line. --lines prints `file:start-end` ranges
 instead of text. Headings inside ``` or ~~~ fences are text (the CommonMark
 fence rule grill-lint uses). A slug declared in several specs is sliced from
 each, with a stderr note naming every file. If any one spec repeats a
@@ -144,8 +145,11 @@ Head = tuple[int, int, str]    # (1-based line, level, text)
 # spec with no Check line at all lints exactly as before.
 FORM_RE = re.compile(r"^- \*\*Contract form:\*\*\s*kinds\s*$", re.M)
 CHECK_RE = re.compile(r"^- \*\*Check:\*\*[ \t]*(.*)$", re.M)
-DECLARED_RE = re.compile(r"^###\s+Declared values\s*$", re.M)
-BLOCK_END_RE = re.compile(r"^#{1,3}\s", re.M)
+# Older multi-slice specs also carry named value tables immediately
+# beneath a contract. Their checks belong to that table alone.
+VALUE_HEADING = r"(?:###[ \t]+Declared values|####[ \t]+Declared values,[ \t]*\S[^\n]*)[ \t]*$"
+DECLARED_RE = re.compile(r"^" + VALUE_HEADING, re.M)
+BLOCK_END_RE = re.compile(r"^(?:#{1,3}\s|" + VALUE_HEADING + ")", re.M)
 KINDS = ("test", "run", "review", "covered")
 # What creates a test (`test-first.proportionate-checks`). `design`, a test planned because a
 # contract exists, is read on a row already written and refused on one that is not.
@@ -157,7 +161,11 @@ ROW_STATUSES = ("red", "green", "pending", "skipped")
 # Check line names its test by one whitespace-free token.
 TEST_REF_RE = re.compile(r"^([^\s`:|]+)::([^\s`|](?:[^`|]*[^\s`|])?)$")
 TEST_TOKEN_RE = re.compile(r"^([^\s`:|]+)::([A-Za-z_][\w.\-]*)$")
-SPAWN_RE = re.compile(r"confirmed by reviewer spawn\s+([A-Za-z0-9][\w.\-]*)")
+# The id ends before punctuation. A sentence period is not part of it.
+SPAWN_RE = re.compile(r"confirmed by reviewer spawn\s+([A-Za-z0-9](?:[\w.\-]*[\w\-])?)(?![\w\-/]|\.\w)")
+# What may stand before it: nothing, a date, an opening bracket or the question
+# the reviewer answered. "pending" and "not yet confirmed" are none of these.
+CONFIRM_LEAD_RE = re.compile(r"(?:.*\?\s*)?(?:\d{4}-\d{2}-\d{2}[:,]?\s*)?\(?\s*")
 RESULT_RE = re.compile(r"(?:→|->)\s*(\S.*?)\s*$")
 _SUITE: list[set[Path]] = []   # the test files, globbed once on first use
 
@@ -274,7 +282,7 @@ def status_of(text: str) -> str:
 
 def sections(text: str) -> dict[int, str]:
     out: dict[int, str] = {}
-    matches = list(SECTION_RE.finditer(text))
+    matches = section_matches(text)
     for i, m in enumerate(matches):
         end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
         out[int(m.group(1))] = text[m.end():end]
@@ -287,18 +295,39 @@ def trust_declarations(metadata: str) -> list[str]:
         r"^[ \t]*-[ \t]*\*\*Trust path:\*\*([^\n]*)", metadata, re.M | re.I)]
 
 
+def section_matches(text: str) -> list:
+    """The numbered section headings outside code fences."""
+    fenced: set[int] = set()
+    headings(text.split("\n"), fenced)
+    return [m for m in SECTION_RE.finditer(text)
+            if text.count("\n", 0, m.start()) + 1 not in fenced]
+
+
+def check_sections(text: str) -> list[int]:
+    """Ambiguous sections must not silently replace earlier obligations."""
+    numbers = [int(m[1]) for m in section_matches(text)]
+    return sorted({n for n in numbers if numbers.count(n) > 1})
+
+
+def confirmed(line: str, role: str) -> bool:
+    """Require a tick and no open box. A line may preserve earlier rounds."""
+    line = re.sub(r"~~.*?~~", "", line)
+    line = re.split(r"(?:^|\s)#(?=\s|$)", line, maxsplit=1)[0]     # `#12` is no comment
+    ticks = re.findall(rf"(?<![\w-]){role}\s*\[\s*(x?)\s*\]", line, re.I)
+    return bool(ticks) and all(ticks)
+
+
 def signed(text: str) -> tuple[bool, list[str]]:
     """(all three signers ticked, the ones that are not)."""
-    m = SIGNOFF_RE.search(text)
-    line = m.group(1).lower() if m else ""
-    missing = [s for s in SIGNERS if not re.search(rf"{s}\s*\[\s*x\s*\]", line)]
+    lines = SIGNOFF_RE.findall(text)
+    missing = [s for s in SIGNERS if len(lines) != 1 or not confirmed(lines[0], s)]
     return (not missing, missing)
 
 
 def section_lines(text: str, num: int) -> list[tuple[int, str]]:
     """[(1-based line, text)] of section `num`'s body, the heading excluded,
     so a finding in it can name the line of the file."""
-    matches = list(SECTION_RE.finditer(text))
+    matches = section_matches(text)
     for i, m in reversed(list(enumerate(matches))):   # the last wins, as in sections()
         if int(m.group(1)) != num:
             continue
@@ -321,39 +350,93 @@ def row_cells(line: str) -> list[str]:
     return [c.strip() for c in PIPE_RE.split(ln)]
 
 
-def table_rows(lines: list[tuple[int, str]]) -> list[tuple[int, list[str], int]]:
-    """[(line, cells, header cell count)] for each table line in `lines`.
-    A table is a line holding a pipe with a delimiter row under it; its body
-    runs to the first line without an unescaped pipe, and every body row is
-    read against the header's count. A pipe-led line with no delimiter row
-    under it is read as before 7.32.0: a row on its own, its own header."""
-    out: list[tuple[int, list[str], int]] = []
+def table_entries(lines: list[tuple[int, str]]):
+    """Yield the original line number, cells and header of each data row.
+    Pre-table, standalone rows have no header. Literal pipes stay escaped."""
     i = 0
     while i < len(lines):
         n, ln = lines[i]
         nxt = lines[i + 1][1] if i + 1 < len(lines) else ""
         if PIPE_RE.search(ln) and "|" in nxt and DELIM_ROW_RE.match(nxt):
-            width = len(row_cells(ln))
-            out.append((n, row_cells(ln), width))
+            header = row_cells(ln)
             i += 2                                  # the delimiter row is no row
             while i < len(lines) and PIPE_RE.search(lines[i][1]):
-                out.append((lines[i][0], row_cells(lines[i][1]), width))
+                yield lines[i][0], row_cells(lines[i][1]), header
                 i += 1
             continue
         if ln.strip().startswith("|"):
-            cells = row_cells(ln)
-            out.append((n, cells, len(cells)))
+            yield n, row_cells(ln), None
         i += 1
-    return out
+
+
+def table_rows(lines: list[tuple[int, str]]) -> list[tuple[int, list[str], int]]:
+    return [(n, cells, len(header or cells)) for n, cells, header in table_entries(lines)]
+
+
+def status_column(header: list[str] | None) -> int | None:
+    if header is None:
+        return -1  # pre-table legacy row
+    return next((j for j, name in enumerate(header) if is_status(name)), None)
+
+
+def is_status(name: str) -> bool:
+    label = name.strip("*_` ").lower()
+    return label == "state" or label.startswith("status")
+
+
+def retired(status: str) -> bool:
+    return bool(re.match(r"^(?:red|green|pending|skipped)\s+(?:[—–-]\s*)?"
+                         r"(?:dropped|removed|merged into [^:]+):\s*\S", status, re.I))
+
+
+def scope_tests(body: str, masked: str, closing: bool) -> str:
+    """Freeze test obligations, ignoring only progress in a real status cell.
+    Fences, adjacent columns and the reason for retiring a test stay in scope."""
+    lines = body.splitlines(keepends=True)
+    for i, cells, header in table_entries(list(enumerate(masked.splitlines()))):
+        if header is not None and len(cells) != len(header):
+            raise ValueError(f"§10 row {cells[0]!r} has the wrong cell count")
+        j = status_column(header)
+        if j is None and header and header[0].strip("*_` ").lower().startswith(("risk", "contract")):
+            raise ValueError("missing §10 Status column")
+        if j is None or len(cells) < 2:
+            continue
+        if header and sum(is_status(c) for c in header) != 1:
+            raise ValueError("ambiguous §10 Status column")
+        status = cells[j]
+        if header and not status and any(re.match(r"accepted,?\s+untested\s*[—–-]+\s*\S", c, re.I)
+                                         for c in cells):
+            continue
+        state = (re.match(r"\w+", status) or [""])[0].lower()
+        if state not in ROW_STATUSES:
+            if header:
+                raise ValueError(f"unrecognized §10 status for {cells[0]!r}: {status!r}")
+            continue
+        if retired(status):
+            continue  # never normalize away an approved drop, merge or removal
+        if closing and (state != "green" or re.search(r"\b(?:red|pending|skipped)\b", status, re.I)):
+            raise ValueError(f"unresolved §10 test {cells[0]!r}: {status}")
+        # Keep the original delimiters, indentation and escaped literal pipes.
+        pieces = PIPE_RE.split(lines[i])
+        k = j % len(cells) + int(lines[i].lstrip().startswith("|"))
+        if k == len(pieces) - 2 and not pieces[-1].strip() and status.lower() == state:
+            pieces[k] = " status "  # stable with earlier final-column approvals
+        else:
+            pieces[k] = re.sub(r"^([ \t]*)\w+", r"\1status", pieces[k])
+        lines[i] = "|".join(pieces)
+    return "".join(lines)
+
 
 
 def mapping_rows(lines10: list[tuple[int, str]]) -> dict[str, str]:
-    """§10 table: first cell -> status cell (last non-empty cell)."""
+    """Legacy links use the declared Status column, last cell for old bare rows."""
     rows: dict[str, str] = {}
-    for _, cells, _ in table_rows(lines10):
+    for _, cells, header in table_entries(lines10):
         if len(cells) < 2 or set(cells[0]) <= set("-: "):
             continue
-        rows[cells[0]] = cells[-1].lower()
+        j = status_column(header)
+        # A column under another name still sits last, as in a bare row.
+        rows[cells[0]] = cells[j if j is not None and j < len(cells) else -1].lower()
     return rows
 
 
@@ -414,11 +497,16 @@ def check_evidence(value: str, live: bool) -> tuple[str, str | None, str]:
         if live and not res:
             return kind, ('has kind run but no recorded result; add "→ pass '
                           '(<date>)" after the run on its Check line'), ""
+        if live and re.search(r"^(?:fail(?:ed|ure)?|pending|red|skipped|not run|error|timeout|interrupted)\b"
+                              r"|\b(?:exit(?: code)?[:= ]+[-+]?[1-9]\d*|[1-9]\d* (?:failed|errors?))\b",
+                              res[1], re.I):
+            return kind, f"has kind run with unresolved result {res[1]!r}", ""
         return kind, None, (f"run: `{cmd.group(1)}` → {res.group(1)}" if res
                             else f"run: `{cmd.group(1)}` (planned)")
     if kind == "review":
+        rest = rest.removeprefix(",").lstrip()
         spawn = SPAWN_RE.search(rest)
-        if spawn:
+        if spawn and CONFIRM_LEAD_RE.fullmatch(rest[:spawn.start()]):
             return kind, None, f"review: confirmed by reviewer spawn {spawn.group(1)}"
         if live:
             return kind, ('has kind review but no reviewer spawn id; add '
@@ -447,7 +535,8 @@ def risk_rows(lines10: list[tuple[int, str]]) -> list[dict]:
     while i < len(lines10):
         ln = lines10[i][1]
         nxt = lines10[i + 1][1] if i + 1 < len(lines10) else ""
-        head = [c.lower() for c in row_cells(ln)] if PIPE_RE.search(ln) else []
+        head = [("status" if is_status(c) else c.strip("*_` ").lower())
+                for c in row_cells(ln)] if PIPE_RE.search(ln) else []
         if not (head and head[0].startswith("risk") and "covers" in head
                 and "|" in nxt and DELIM_ROW_RE.match(nxt)):
             i += 1
@@ -474,10 +563,26 @@ def read_form(spec: Path, text: str, status: str, secs: dict[int, str],
     checks = contract_checks(text)
     form = {"uses": kinds_spec or any(v is not None for v in checks.values()),
             "kinds_spec": kinds_spec, "kind": {}, "display": {}, "refs": {},
-            "rows": set(), "declared": None, "risk_table": False}
-    if not form["uses"]:
+            "rows": set(), "declared": [], "risk_table": False, "confirmations": [], "missing": []}
+    if not form["uses"] and not DECLARED_RE.search(text):
         return form
     live = status in LIVE_STATUSES
+    declarations = list(DECLARED_RE.finditer(text))
+    titles = [m[0].lstrip("#").strip().casefold() for m in declarations]
+    if len(titles) != len(set(titles)):
+        fails.append(f"{spec.name}: multiple Declared values sections")
+    for m in (*CONTRACT_RE.finditer(text), *declarations):
+        values = CHECK_RE.findall(block_after(text, m.end()))
+        if len(values) <= 1:
+            continue
+        # A legacy contract can name several existing tests. Check them all.
+        if m.re is CONTRACT_RE and all(re.match(r"covered\b", v, re.I) for v in values):
+            for value in values[1:]:
+                _, missing, _ = check_evidence(value, live)
+                if missing:
+                    fails.append(f"{spec.name}: contract {m[1]} {missing}")
+        else:
+            fails.append(f"{spec.name}: conflicting Check lines under {m[0].strip()}")
     for slug, value in checks.items():
         if value is None:
             if kinds_spec:
@@ -493,7 +598,9 @@ def read_form(spec: Path, text: str, status: str, secs: dict[int, str],
         if kind in KINDS:
             form["kind"][slug] = kind
             form["display"][slug] = shown
-    if m := DECLARED_RE.search(text):
+            if kind == "review" and live and not missing:
+                form["confirmations"].append((slug, SPAWN_RE.search(value)[1]))
+    for m in declarations:
         c = CHECK_RE.search(block_after(text, m.end()))
         if not c:
             fails.append(f"{spec.name}: the declared-values table has no Check "
@@ -501,7 +608,9 @@ def read_form(spec: Path, text: str, status: str, secs: dict[int, str],
         else:
             kind, missing, _ = check_evidence(c.group(1).strip(), live)
             if kind in ("run", "review"):
-                form["declared"] = kind
+                form["declared"].append(kind)
+                if kind == "review" and live and not missing:
+                    form["confirmations"].append((None, SPAWN_RE.search(c[1])[1]))
                 if missing:
                     fails.append(f"{spec.name}: the declared-values table {missing}")
             else:
@@ -543,19 +652,47 @@ def read_form(spec: Path, text: str, status: str, secs: dict[int, str],
         if not covers:
             fails.append(f"{where}: §10 row covers nothing; name the contracts "
                          f"it tests in its Covers cell")
-        if re.search(r"\bdropped:|\bremoved:|\bmerged into\b", row["status"], re.I) or not ref:
+        if retired(row["status"]) or not ref:
             continue                          # a dropped or removed case covers nothing
         if status == "implemented" and st in STILL_OPEN:
             fails.append(f"{spec.name}: implemented, but the §10 row for "
                          f"{row['test']} is `{st}`")
+        present = live and test_exists(*ref)
+        if live and not present:
+            form["missing"].append(row["test"])
         for t in covers:
             form["rows"].add(t)
-            if live and test_exists(*ref):
+            if present:
                 form["refs"].setdefault(t, []).append("::".join(ref))
     return form
 
 
+def scope_evidence(spec: Path, text: str, root: Path, closing: bool) -> dict:
+    """Check declared obligations for a single cycle snapshot. The installed
+    reader owns the suite globs, even when loaded from a seed template."""
+    global ROOT, SPECS, _SUITE
+    ROOT, SPECS, _SUITE = root, spec.parent, []
+    fails = [f"duplicate section §{n}" for n in check_sections(text)]
+    secs = sections(text)
+    form = read_form(spec, text, "active" if closing else "draft", secs, fails)
+    if closing and form["missing"]:
+        fails.append("§10 names a missing test: " + form["missing"][0])
+    if form["uses"]:
+        legacy = mapping_rows(section_lines(text, 10))
+        for slug, kind in form["kind"].items():
+            if kind != "test":
+                continue
+            if slug not in form["rows"] and ((form["kinds_spec"] and form["risk_table"]) or slug not in legacy):
+                fails.append(f"no §10 test covers {slug}")
+    if fails:
+        raise ValueError(fails[0])
+    return form
+
+
+
 def shape(spec: Path, text: str, status: str, fails: list[str], warns: list[str]) -> dict:
+    for n in check_sections(text):
+        fails.append(f"{spec.name}: duplicate section §{n}")
     secs = sections(text)
     form_fails: list[str] = []
     form = read_form(spec, text, status, secs, form_fails)
@@ -626,17 +763,26 @@ def shape(spec: Path, text: str, status: str, fails: list[str], warns: list[str]
                          f" ({'signed' if is_signed else status} — how it is proved is owed: give the contract `- **Check:** run — <command>`, or the row of the test it already has)")
         if status == "implemented":
             for slug, st in sorted(rows.items()):
-                if st in STILL_OPEN and slug in declared:
-                    fails.append(f"{spec.name}: implemented, but §10 row {slug} is `{st}`")
+                state = (re.match(r"\w+", st) or [""])[0]
+                if state in STILL_OPEN and slug in declared and not retired(st):
+                    # Legacy mapping cells may be an append-only history.
+                    # Surface the ambiguity here. Closing a governed spec
+                    # still requires a current GREEN through scope_tests.
+                    if state == "red" and re.search(r"(?<!not )\bgreen\b", st):
+                        warns.append(f"{spec.name}: §10 row {slug} has mixed RED and GREEN history. "
+                                     "Confirm the current state before reuse.")
+                    else:
+                        fails.append(f"{spec.name}: implemented, but §10 row {slug} is `{st}`")
         if not FAILURE_RE.search(text):
             warns.append(f"{spec.name}: no `### Failure:` mode — a happy-path-only spec is half a spec")
     fails.extend(form_fails)
     return form
 
 
-def headings(lines: list[str]) -> list[Head]:
-    """Every heading outside a fence. The fence rule is grill-lint.py's
-    mask_fences, ported rather than imported because the two linters install
+def headings(lines: list[str], fenced: set[int] | None = None) -> list[Head]:
+    """Find headings and optionally record fenced line numbers for §9/§10.
+    The fence rule is grill-lint.py's mask_fences, ported rather than
+    imported because the two linters install
     as separate files; keep them identical. A fence closes only on a run of
     its own character at least as long as the opener with nothing after it,
     and an unclosed fence runs to the end, as CommonMark reads it. A toggle on
@@ -650,8 +796,12 @@ def headings(lines: list[str]) -> list[Head]:
             fence = m.group(1)
         elif fence and m and m.group(1).startswith(fence) and not ln[m.end():].strip():
             fence = ""
-        elif not fence and (h := HEADING_RE.match(ln)):
-            out.append((n, len(h.group(1)), h.group(2)))
+        elif not fence:
+            if h := HEADING_RE.match(ln):
+                out.append((n, len(h.group(1)), h.group(2)))
+            continue
+        if fenced is not None:
+            fenced.add(n)
     return out
 
 
@@ -669,38 +819,46 @@ def numbered(heads: list[Head]) -> dict[str, Head]:
     return out
 
 
-def slice_rows(lines: list[str], sec10: Head | None,
-               heads: list[Head], slug: str) -> list[tuple[int, list[int]]]:
-    """[(table header line, [row lines])] for the slug's rows inside §10.
-    §10 alone: the same slug in an open-questions table is not a mapping."""
-    if sec10 is None:
-        return []
-    groups: list[tuple[int, list[int]]] = []
-    header = None
-    covers = None                       # the Covers column of a risk table
-    for n in range(sec10[0] + 1, section_end(heads, sec10, len(lines)) + 1):
-        ln = lines[n - 1].strip()
-        if not ln.startswith("|"):
-            header = None
-            continue
+def slice_rows(lines10: list[tuple[int, str]], slug: str) -> list[tuple[int, list[int]]]:
+    """Group §10 rows by header line. A standalone row is its own anchor."""
+    groups: dict[int, list[int]] = {}
+    previous = None
+    for n, cells, header in table_entries(lines10):
+        # table_entries shares a header across its rows. Its first row follows
+        # the header and delimiter, even if it belongs to a different slug.
         if header is None:
-            header = n                  # a table's first line is its header
-            head = [c.strip().lower() for c in ln.strip("|").split("|")]
+            start, covers = n, None
+        elif header is not previous:
+            start = n - 2
+            head = [c.strip("*_` ").lower() for c in header]
             covers = (head.index("covers") if head[0].startswith("risk")
                       and "covers" in head else None)
-            continue
-        cells = [c.strip().strip("`").strip() for c in ln.strip("|").split("|")]
+        previous = header
         if covers is not None:
             named = cells[covers].split(",") if covers < len(cells) else []
             if slug not in [t.strip().strip("`").strip() for t in named]:
                 continue
-        elif cells[0] != slug:
+        elif len(cells) < 2 or cells[0].strip("`").strip() != slug:
             continue
-        if groups and groups[-1][0] == header:
-            groups[-1][1].append(n)
-        else:
-            groups.append((header, [n]))
-    return groups
+        groups.setdefault(start, []).append(n)
+    return list(groups.items())
+
+
+def slice_table(name: Path, lines: list[str], start: int, rows: list[int]) -> list[str]:
+    header = lines[start - 1:start + 1] if start != rows[0] else []
+    return ["", f"<!-- §10 {name}:{start} -->", *header, *(lines[n - 1] for n in rows)]
+
+
+def criterion_names(line: str, slug: str) -> bool:
+    """Use the gate's explicit targets, or exact names in legacy prose."""
+    prose, _, targets = line.partition("maps to")
+    # "maps to a value" can be ordinary prose without a target slug.
+    for text in (targets, prose):
+        names = {m.group() for m in SLUG_RE.finditer(text)
+                 if not text[:m.start()].endswith("AC-")}
+        if names:
+            return slug in names
+    return False
 
 
 def cited_refs(block: str, nums: dict[str, Head]) -> list[Head]:
@@ -716,6 +874,19 @@ def cited_refs(block: str, nums: dict[str, Head]) -> list[Head]:
         if parts and nums[".".join(parts)] not in refs:
             refs.append(nums[".".join(parts)])
     return sorted(refs)
+
+
+def reference_body(lines: list[str], start: int, end: int, seen: set[int]) -> list[str]:
+    """A parent may stop partway through a cited child. Suppress only the
+    source lines already printed and flag each gap in the excerpt."""
+    out = []
+    for i in range(start, end):
+        if i not in seen:
+            out.append(lines[i])
+        elif i == start or i - 1 not in seen:
+            out.append("# shown above")
+    seen.update(range(start, end))
+    return out
 
 
 def slice_specs(slugs: list[str], refs: bool, as_lines: bool, body: bool = False) -> int:
@@ -743,7 +914,8 @@ def slice_specs(slugs: list[str], refs: bool, as_lines: bool, body: bool = False
     sources = []
     for spec in specs:
         lines = spec.read_text(encoding="utf-8", errors="replace").splitlines()
-        heads = headings(lines)
+        fenced: set[int] = set()
+        heads = headings(lines, fenced)
         name = spec.relative_to(ROOT) if ROOT in spec.parents else spec
         declared: dict[str, tuple[str, Head]] = {}
         for h in heads:
@@ -760,16 +932,22 @@ def slice_specs(slugs: list[str], refs: bool, as_lines: bool, body: bool = False
                 else:
                     declared[slug] = (kind, h)
         if declared:
-            sources.append((name, lines, heads, declared))
+            sources.append((name, lines, heads, declared, fenced))
 
     slugs = [slug for slug in slugs if slug not in ambiguous]
     missing = set(slugs)
-    for name, lines, heads, declared in sources:
+    for name, lines, heads, declared, fenced in sources:
         nums = numbered(heads)
+        # Keep blank boundaries between tables and the original source offsets.
+        lines10 = []
+        if sec := nums.get("10"):
+            lines10 = [(n, "" if n in fenced else lines[n - 1])
+                       for n in range(sec[0] + 1, section_end(heads, sec, len(lines)) + 1)]
         # Key by source positions within this spec, never by similar text
         # across contracts or by a line number from a different spec.
         tables: dict[int, set[int]] = {}
         shown_sections: set[int] = set()
+        shown_lines: set[int] = set()
         criteria: set[int] = set()
         for slug in slugs:
             if slug not in declared:
@@ -780,11 +958,12 @@ def slice_specs(slugs: list[str], refs: bool, as_lines: bool, body: bool = False
             end = section_end(heads, h, len(lines))
             while end > h[0] and not lines[end - 1].strip():
                 end -= 1                # trailing blank lines are not the block
-            rows = slice_rows(lines, nums.get("10"), heads, slug)
+            rows = slice_rows(lines10, slug)
             if as_lines:
                 out.append(f"{name}:{h[0]}-{end}\t{slug} {kind} block")
                 for header, ns in rows:
-                    out.append(f"{name}:{header}-{header + 1}\t{slug} §10 table header")
+                    if header != ns[0]:
+                        out.append(f"{name}:{header}-{header + 1}\t{slug} §10 table header")
                     out += [f"{name}:{n}-{n}\t{slug} §10 row" for n in ns]
             else:
                 if out:
@@ -795,8 +974,7 @@ def slice_specs(slugs: list[str], refs: bool, as_lines: bool, body: bool = False
                     if batch:
                         tables.setdefault(header, set()).update(ns)
                     else:
-                        out += ["", f"<!-- §10 {name}:{header} -->", lines[header - 1], lines[header]]
-                        out += [lines[n - 1] for n in ns]
+                        out += slice_table(name, lines, header, ns)
             if not rows:
                 out.append(f"# note: {slug} has no §10 test-mapping row in {name}")
             if refs:
@@ -809,12 +987,12 @@ def slice_specs(slugs: list[str], refs: bool, as_lines: bool, body: bool = False
                         shown_sections.add(n)
                         last = section_end(heads, (n, level, text), len(lines))
                         shown = min(last, n + BODY_CAP - 1)
-                        out += lines[n:shown]
+                        out += reference_body(lines, n, shown, shown_lines)
                         if shown < last:
                             out.append(f"# … {last - shown} more line(s) of this section: {name}:{shown + 1}-{last}")
             if body and not as_lines and nums.get("9"):
                 crit = [i for i in range(nums["9"][0], section_end(heads, nums["9"], len(lines)))
-                        if slug in lines[i]]
+                        if i + 1 not in fenced and criterion_names(lines[i], slug)]
                 if batch:
                     criteria.update(crit)
                 elif crit:
@@ -822,8 +1000,7 @@ def slice_specs(slugs: list[str], refs: bool, as_lines: bool, body: bool = False
         if criteria:
             out += ["", f"<!-- §9 {name} -->"] + [lines[i] for i in sorted(criteria)]
         for header, ns in sorted(tables.items()):
-            out += ["", f"<!-- §10 {name}:{header} -->", lines[header - 1], lines[header]]
-            out += [lines[n - 1] for n in sorted(ns)]
+            out += slice_table(name, lines, header, sorted(ns))
     for slug in slugs:
         if slug in missing:
             print(f"spec lint: no `### Contract: {slug}` or `### Failure: {slug}` "
@@ -943,8 +1120,8 @@ def main() -> int:
             k = kind.get(slug, "legacy-test")
             if k in by_kind:
                 by_kind[k] += 1
-        if form["declared"]:
-            by_kind[form["declared"]] += 1
+        for table_kind in form["declared"]:
+            by_kind[table_kind] += 1
         if status == "draft":
             drafts[spec.name] = CONTRACT_RE.findall(text)
             if not form["kinds_spec"]:

@@ -149,13 +149,19 @@ def _fold(text):
     return _norm(text).lower()
 
 
+def _texts(prompts, role):
+    """One prompt or all the projections sharing a callable name."""
+    value = prompts.get(role, ())
+    return [value] if isinstance(value, str) else value
+
+
 def missing(prompts):
-    """prompts: role -> loaded prompt text. Returns (rule id, role) per miss."""
+    """Return (rule id, role) if the role is absent or any projection lacks the rule."""
     out = []
     for rule, sentence, roles in MUST_REACH:
         for role in roles:
-            text = prompts.get(role)
-            if text is None or _norm(sentence) not in _norm(text):
+            texts = _texts(prompts, role)
+            if not texts or any(_norm(sentence) not in _norm(text) for text in texts):
                 out.append((rule, role))
     return out
 
@@ -166,31 +172,31 @@ def forbidden(prompts):
     out = []
     for sentence, why, roles in FORBIDDEN:
         for role in sorted(prompts):
-            if (roles == "any" or role in roles) and _fold(sentence) in _fold(prompts[role]):
+            if (roles == "any" or role in roles) and any(
+                    _fold(sentence) in _fold(text) for text in _texts(prompts, role)):
                 out.append((sentence, why, role))
     return out
 
 
 def role_files(agents_dir):
-    """Callable name -> path for each agent file in the directory; backups and
+    """Callable name -> paths for every agent file in the directory; backups and
     underscore files are not agents."""
     out = {}
     names = sorted(os.listdir(agents_dir)) if os.path.isdir(agents_dir) else []
     for fname in names:
         p = os.path.join(agents_dir, fname)
         if fname.endswith(".md") and not fname.startswith("_") and os.path.isfile(p):
-            out.setdefault(ORDER_PREFIX.sub("", fname[:-3]), p)
+            out.setdefault(ORDER_PREFIX.sub("", fname[:-3]), []).append(p)
     return out
 
 
 def check_dir(agents_dir):
     """Findings (strings) for a directory of projected agent files."""
-    files = role_files(agents_dir)
-    prompts = {role: open(p, encoding="utf-8").read() for role, p in files.items()}
-    named = {role for _rule, _sentence, roles in MUST_REACH for role in roles}
+    prompts = {role: [open(p, encoding="utf-8").read() for p in paths]
+               for role, paths in role_files(agents_dir).items()}
     out = [f"{agents_dir}: the loaded prompt of {role} lacks rule {rule}; "
            f"recompose it from its charter (always_loads) or restore the rule's home"
-           for rule, role in missing({r: t for r, t in prompts.items() if r in named})]
+           for rule, role in missing(prompts)]
     out += [f"{agents_dir}: the loaded prompt of {role} carries the retired sentence "
             f"'{sentence}' ({why}); rewrite its home node and recompose"
             for sentence, why, role in forbidden(prompts)]

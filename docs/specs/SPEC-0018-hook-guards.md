@@ -155,6 +155,9 @@ activity, and no lifetime configured (300 seconds).
 - **When:** the hook reads each
 - **Then:** the first exits 0, for `nohup` alone, `setsid` alone and both, an
   installer among them; the second exits 2
+- **And:** match the log and pid to the launched job. A later `$!` belongs
+  to the most recent background job. Check adjacent commands separately.
+  A timeout on a quoted shell script covers its boundable steps.
 - **Check:** covered — `tests/test-bound-hook.sh::bench.pid` (the cases "nohup-only detached launch passes" to "detached without a log and a pid still blocks")
 
 ### Contract: BOUND_HOOK_REFUSES_A_PATTERN_KILL_EVEN_WHEN_BOUND
@@ -193,6 +196,10 @@ activity, and no lifetime configured (300 seconds).
 - **Then:** the first four exit 2, so a sub-shell wrapper or a pipe into a
   shell does not launder the command it runs; the last exits 0, a bound on
   the outer shell covering its payload
+- **And:** a wrapper is inspected behind a launcher the guard does not parse
+  (`flock`, `stdbuf`, `watch`, `xargs`, `find -exec`), where a bound or a
+  detached launch on the step covers it and no bound covers a pattern kill.
+  Words `echo` or `printf` print are no wrapper, and `>|` is a redirect
 - **Check:** covered — `tests/test-bound-hook.sh::eval` (the group "bash -c payload is inspected" to "bound outer shell covers the payload")
 
 ### Contract: BOUND_HOOK_READS_QUOTED_TEXT_AND_HEREDOC_BODIES_AS_DATA
@@ -508,3 +515,5 @@ session directory of worker transcripts aged once with `os.utime`.
 - 2026-12-22 — ASK_HOOK_SENDS_A_QUESTION_BACK_ONCE: rereading past stops showed that
   wording alone leaves about a third of the needless questions, most already answered
   or findable, so the check runs at the moment of asking (ADR-0041).
+- 2026-12-26. Bind timeouts, detached jobs and exemptions to the steps they cover.
+- 2026-12-28. Inspect wrapper payloads behind unparsed launchers again, and read `>|` as a redirect.

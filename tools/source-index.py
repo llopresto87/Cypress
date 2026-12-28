@@ -207,7 +207,10 @@ UNREAD_LANGUAGES = {".go": "go", ".kt": "kotlin", ".kts": "kotlin", ".scala": "s
                     ".vue": "vue", ".svelte": "svelte", ".ps1": "powershell"}
 # A test that reaches the application over HTTP, by a loopback URL or a page
 # navigation, holds no link to the code that serves it (`reached-over-http`).
-OVER_HTTP_RE = re.compile(r"""https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])\b[^\s'"`]*"""
+# A bare host can end at a shell operator, as in $(curl http://localhost).
+# Only a port, path, query or fragment can extend the host match.
+OVER_HTTP_RE = re.compile(r"""https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])"""
+                          r"""(?:[:/?#][^\s'"`]*|(?=[\s'"`();|&<>]|$))"""
                           r"""|\.goto\(|\bbaseURL\b""")
 TS_PROBE = (".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json")
 JS_WRITTEN = (".js", ".jsx", ".mjs", ".cjs")
@@ -577,7 +580,7 @@ class Plant:
         return entries
 
     def inventory(self, repos: list, problems: list) -> dict:
-        """path -> record for the code of the readable repositories: what Git
+        """path -> record (before hashing) for the readable repositories: what Git
         lists, kept when the code-path rule holds and no directory on the way
         is foreign, the files of a nested repository taken from it alone. A
         repository whose listing fails is a `repository-unreadable` record and
@@ -608,8 +611,6 @@ class Plant:
                 if not source_paths.is_code(rel, p):
                     continue
                 records[path] = {"path": path, "repo": rel,
-                                 "hash": source_paths.content_state(self.root / rel, p) or "",
-                                 "language": None,
                                  "test": test_class(path, rx, self.skip_dirs, self.config["exclude"]),
                                  "symlink": stat.S_ISLNK(st.st_mode)}
         return records
@@ -1644,10 +1645,11 @@ def tool_digest() -> str:
     return digest(*chunks)
 
 
-def derive(plant: Plant, repos: list, problems: list) -> dict:
+def derive(plant: Plant, records: dict) -> dict:
     """The index body: inventory, links, opaque and unresolved records and
     definitions, each sorted, holding plant-relative paths only."""
-    records = plant.inventory(repos, problems)
+    for path, rec in records.items():
+        rec["hash"] = source_paths.content_state(plant.root, path) or ""
     ex = Extract(plant, records)
     ex.run()
     inventory = [{k: r[k] for k in SHAPE["inventory"]} for _, r in sorted(records.items())]
@@ -1809,11 +1811,23 @@ def load_index(root: Path, force: bool):
                "repositories": repos}
         readable = [r["path"] for r in repos]
         cached, why = read_cache(root, key)
-        if cached is not None and not force:
-            return plant, {k: cached[k] for k in empty}, {"status": "reused", "reason": None}, problems
         existed = cached is not None or why is not None
+        if force:
+            cached = None
+        # A nested plant stamp can hide or restore clean tracked files without
+        # changing HEAD or any dirty code. Compare the live paths (from Git,
+        # never from cache) both ways before reusing links and definitions.
+        records = plant.inventory(readable, problems)
+        if cached is not None and not any(p["reason"] == "repository-unreadable" for p in problems):
+            old = cached["inventory"]
+            if len(old) == len(records) and all(
+                    row["path"] == path and row["repo"] == records[path]["repo"]
+                    and row["test"] == records[path]["test"] for row, path in zip(old, sorted(records))):
+                return plant, {k: cached[k] for k in empty}, {"status": "reused", "reason": None}, problems
+            why = "inventory changed"
+            del old
         del cached                               # the derive holds no parsed cache (SPEC-0007 §5)
-        body = derive(plant, readable, problems)
+        body = derive(plant, records)
     except source_paths.GitMissing:
         problems = [p for p in problems if p["reason"] == "config-refused"]
         problems.append(incomplete("git-unavailable", "git"))
@@ -1960,9 +1974,12 @@ class Index:
                 if n not in self.records:
                     self.named.add(n)
                     self.steps.setdefault(n, []).append((u["holder"], u["kind"], "certain", "named", u["line"]))
-        self.opaque = {}                   # holder -> its first opaque record
+        self.opaque = {}                   # holder -> its first opaque record for the floor
+        self.http_tests = {}               # an earlier opaque reason cannot hide HTTP reach
         for o in body["opaque"]:
             self.opaque.setdefault(o["holder"], o)
+            if o["reason"] == "reached-over-http":
+                self.http_tests.setdefault(o["holder"], o["reference"])
         self.links = body["links"]
         self.symbols = body["symbols"]
         self.unreadable = sorted({o["holder"] for o in body["opaque"] if o["reason"] == "unreadable"})
@@ -2013,9 +2030,8 @@ class Index:
         cannot say which code such a test reaches."""
         repos = {self.plant.repo_of(i["path"]) for i in inputs
                  if i["status"] == "walked" and self.test(i["path"]) == "code"}
-        return [incomplete("reached-over-http", h, detail=o["reference"])
-                for h, o in sorted(self.opaque.items())
-                if o["reason"] == "reached-over-http" and self.plant.repo_of(h) in repos]
+        return [incomplete("reached-over-http", h, detail=reference)
+                for h, reference in sorted(self.http_tests.items()) if self.plant.repo_of(h) in repos]
 
     def test(self, path):
         rec = self.records.get(path)

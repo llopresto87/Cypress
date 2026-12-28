@@ -311,11 +311,14 @@ const RECOVER = "CYPRESS recovery after compaction. Confirm the request, permiss
   "Pause affected work if a required decision or instruction is unavailable.";
 
 type State = {
-  started?: boolean;
   root?: boolean;
-  ledger?: boolean;
+  // A rejected route has already advanced the ledger. Reset it before routing
+  // again, without repeating the kernel or status already delivered.
+  ledger?: "ready" | "unavailable" | "retry";
   lastEvent?: string;
   compact?: boolean;
+  // Keep the result of one reset. Recheck files for any deferred parent parts.
+  pending?: { kernel: boolean; status?: string; recovery: boolean };
   reads?: string[];
   tail?: Promise<void>;
 };
@@ -330,52 +333,62 @@ function recovery(ctx: any, state: State): string {
     : "\nNo usable read history. Reconstruct the active files from the task and summary.");
 }
 
-// The prompt hook runs before admission. An automatic compact can instead
-// continue inside an already prepared turn. Follow OpenCode's Plan plugin:
-// splice into that request too, and persist with resume:false for later turns.
-async function inject(ctx: any, sessionID: string, parts: (string | undefined)[], messages?: any[]): Promise<boolean> {
-  const texts = parts.filter((text): text is string => !!text);
+async function inject(ctx: any, sessionID: string, text?: string): Promise<boolean> {
+  if (!text) return true;
+  try {
+    await ctx.session.synthetic({ sessionID, text, resume: false });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// An automatic compact can continue inside an already prepared turn. Splice
+// into that request too. A failed append leaves only that part for next time.
+async function deliverPending(ctx: any, state: State, sessionID: string, messages?: any[]) {
+  const pending = state.pending;
+  if (!pending) return;
+  const kernel = state.root && pending.kernel ? composeKernel(ctx) : undefined;
+  const checklist = state.root && pending.recovery ? recovery(ctx, state) : undefined;
   if (messages) {
+    const texts = [kernel, pending.status, checklist].filter(Boolean);
     const at = messages.at(-1)?.role === "user" ? messages.length - 1 : messages.length;
     messages.splice(at, 0, ...texts.map(text => ({ role: "user", content: [{ type: "text", text }] })));
   }
-  let delivered = true;
-  for (const text of texts) {
-    try {
-      await ctx.session.synthetic({ sessionID, text, resume: false });
-    } catch {
-      delivered = false;
-    }
-  }
-  return delivered;
+  if (state.root && await inject(ctx, sessionID, kernel)) pending.kernel = false;
+  if (await inject(ctx, sessionID, pending.status)) pending.status = undefined;
+  if (state.root && await inject(ctx, sessionID, checklist)) pending.recovery = false;
+  if (!pending.kernel && !pending.status && !pending.recovery) state.pending = undefined;
 }
 
 async function deliver(ctx: any, state: State, sessionID: string, prompt?: string, messages?: any[]) {
-  if (!prompt && !state.compact) return;
+  if (!prompt && !state.compact && !state.pending) return;
   const depth = await depthOf(ctx, sessionID);
-  const options = sessionOptions(sessionID, depth);
-  if (depth === 0 && !state.root) state.started = false;
   state.root = depth === 0;
-  if (state.root && prompt?.split("\n", 1)[0].trim() === "CYPRESS restore after compaction") {
-    state.compact = true;
+  if (depth !== undefined && depth > 0) {
+    state.compact = false;
+    state.pending = undefined;
+    return;
   }
-  if (!state.started || state.compact) {
-    const compact = state.compact;
+  const options = sessionOptions(sessionID, depth);
+  const compact = state.compact || (state.root && prompt?.split("\n", 1)[0].trim() === "CYPRESS restore after compaction");
+  const fresh = compact || state.ledger === undefined;
+  if (fresh || (prompt && state.ledger === "retry")) {
     const source = compact ? "compact" : "startup";
     const status = await runCore(ctx, "status-hook.py", [`--source=${source}`, ...options], "", STATUS_TIMEOUT_MS);
-    state.started = await inject(ctx, sessionID, [
-      state.root ? composeKernel(ctx) : undefined,
-      additionalContext(status),
-      compact && state.root ? recovery(ctx, state) : undefined,
-    ], messages);
-    state.ledger = status?.code === 0 && !status.stderr.includes("status-hook: session ledger not reset");
-    if (state.started) state.compact = false;
+    state.ledger = status?.code === 0 && !status.stderr.includes("status-hook: session ledger not reset")
+      ? "ready" : "unavailable";
+    if (fresh) {
+      state.compact = false;
+      state.pending = { kernel: true, status: additionalContext(status), recovery: compact };
+    }
   }
+  await deliverPending(ctx, state, sessionID, messages);
   if (!prompt) return;
   // A stale ledger must not suppress the full route if the reset core failed.
-  const args = state.ledger ? options : sessionOptions(undefined, depth);
+  const args = state.ledger === "ready" ? options : sessionOptions(undefined, depth);
   const route = await runCore(ctx, "route-hook.py", [`--prompt=${prompt}`, ...args], "", ROUTE_TIMEOUT_MS);
-  if (!await inject(ctx, sessionID, [additionalContext(route)])) state.started = false;
+  if (!await inject(ctx, sessionID, additionalContext(route))) state.ledger = "retry";
 }
 
 export default Plugin.define({
@@ -389,7 +402,7 @@ export default Plugin.define({
       const state = sessions.get(id) ?? {};
       sessions.set(id, state);
       state.tail = (state.tail ?? Promise.resolve()).then(() => work(state)).catch(() => {
-        state.started = false; // retry status and reset after an injection failure
+        // Leave any undelivered context pending for the next eligible request.
       });
       return state.tail;
     }
@@ -423,7 +436,8 @@ export default Plugin.define({
     } catch { /* no prompt hook */ }
     try {
       await ctx.session.hook("context", async (a: any) => {
-        if (!Array.isArray(a?.messages) || !sessions.has(a.sessionID)) return;
+        // Auxiliary requests can share the primary session id.
+        if (a?.agent !== "orchestrator" || !Array.isArray(a.messages) || !sessions.has(a.sessionID)) return;
         await enqueue(a.sessionID, state => deliver(ctx, state, a.sessionID, undefined, a.messages));
       });
     } catch { /* recovery waits for the next prompt */ }

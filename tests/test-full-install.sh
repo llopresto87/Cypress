@@ -495,17 +495,64 @@ case_plant_facts_declared() {
 
 # A block that predates one key gains it, in the template's words and in order.
 case_plant_facts_partial() {
-  local D; D="$(mktemp -d)"; mkdir -p "$D/docs/graph"
-  printf -- '---\ngrown: false\nplant:\n  environment_class: mixed\n  commit_attribution: none\n---\n\n# The router\n' \
-    > "$D/docs/graph/index.md"
+  local D idx; D="$(mktemp -d)"; mkdir -p "$D/docs/graph"
+  idx="$D/docs/graph/index.md"
+  printf -- '---\ngrown: false\nexample:\n  deliverable_language: fr\nplant:\n  environment_class: mixed\n  commit_attribution: none\n  # owner note\n\nother:\n  comment_language: de\n---\n\n# The router\n' > "$idx"
+  cp "$idx" "$D/before"
   "$ROOT/install.sh" claude-code --project-dir "$D" --copy --force --deliverable-language en >/dev/null 2>&1
-  python3 - "$D/docs/graph/index.md" <<'PY'
-import re, sys
-fm = re.match(r"\A---\n(.*?)\n---\n", open(sys.argv[1]).read(), re.S).group(1)
-keys = re.findall(r"^  (environment_class|commit_attribution|deliverable_language|comment_language):", fm, re.M)
-assert keys == ["environment_class", "commit_attribution", "deliverable_language", "comment_language"], keys
-assert re.search(r"^  comment_language: <bcp47>$", fm, re.M), fm
+  python3 - "$idx" "$D/before" <<'PY'
+from pathlib import Path
+import sys
+idx, before = map(Path, sys.argv[1:])
+anchor = b"  commit_attribution: none\n"
+expected = before.read_bytes().replace(anchor, anchor + b"  deliverable_language: en\n  comment_language: <bcp47>\n")
+assert idx.read_bytes() == expected, "MISSING_PLANT_FACT_KEY_IS_ADDED_IN_ORDER: check only the plant block"
+assert [p.read_bytes() for p in idx.parent.glob("index.md.bak-*")] == [before.read_bytes()], "BACKUP_BEFORE_REPLACE"
 PY
+  python3 "$ROOT/tools/graft-audit.py" "$D" "$ROOT" > "$D/fill" || die "plant facts fill failed the backup audit"
+  grep -q "'FACTS-FILLED': 1" "$D/fill" || die "EVERY_BACKUP_IS_CLASSIFIABLE: unclassified plant fill"
+  printf 'Unrelated change.\n' >> "$idx"
+  if python3 "$ROOT/tools/graft-audit.py" "$D" "$ROOT" > "$D/altered"; then
+    die "an unrelated edit passed as a facts fill"
+  fi
+  grep -q 'knowledge overwrite' "$D/altered" || die "unrelated edit was not named"
+  rm -rf "$D"
+}
+
+
+# A plant: block the installer cannot read in full still installs: lines it does
+# not recognise stay byte for byte, and an ambiguous map is left unedited.
+case_plant_facts_unrecognised_lines() {
+  local D idx; D="$(mktemp -d)"; mkdir -p "$D/docs/graph"
+  idx="$D/docs/graph/index.md"
+  printf -- '---\ngrown: true\nplant:\n  environment_class: staging\n  commit_attribution: >\n    Co-Authored-By: x\n  build-host: ci\n  notes:\n  - a\n  hosts:\n    primary: b\n  deliverable_language:\n    - Italian\n    - English\n\n---\n\n# The router\n' > "$idx"
+  cp "$idx" "$D/before"
+  "$ROOT/install.sh" claude-code --project-dir "$D" --copy --force \
+    --commit-attribution none --deliverable-language en --comment-language en >"$D/log" 2>&1 \
+    || { cat "$D/log" >&2; die "an unrecognised plant: line stopped the install"; }
+  [[ -f "$D/EXPERT_SEED_INSTALL_PROMPT.md" ]] || die "the install did not finish"
+  python3 - "$idx" "$D/before" <<'PY'
+from pathlib import Path
+import sys
+idx, before = map(Path, sys.argv[1:])
+anchor = b"    - English\n"
+expected = before.read_bytes().replace(anchor, anchor + b"  comment_language: en\n")
+assert idx.read_bytes() == expected, idx.read_bytes()
+PY
+  python3 "$ROOT/tools/graft-audit.py" "$D" "$ROOT" > "$D/fill" || { cat "$D/fill" >&2; die "the fill failed the backup audit"; }
+  grep -q "'FACTS-FILLED': 1" "$D/fill" || die "a fill beside unrecognised lines was not classified"
+  local shape
+  for shape in 'plant:\n  environment_class: mixed\nplant:\n  comment_language: it\n' \
+               'plant: {environment_class: mixed}\n' \
+               'plant:\n  environment_class: mixed\n  environment_class: staging\n' \
+               'plant:\n- mixed\n'; do
+    printf -- "---\ngrown: true\n$shape---\n\n# The router\n" > "$idx"
+    cp "$idx" "$D/before"
+    "$ROOT/install.sh" claude-code --project-dir "$D" --copy --force --comment-language en >"$D/log" 2>&1 \
+      || { cat "$D/log" >&2; die "an ambiguous plant: map stopped the install: $shape"; }
+    cmp -s "$idx" "$D/before" || die "an ambiguous plant: map was edited: $shape"
+    grep -q 'plant facts not written' "$D/log" || die "an ambiguous plant: map was not named: $shape"
+  done
   rm -rf "$D"
 }
 
@@ -1321,7 +1368,7 @@ main() {
     case_universal_router case_copilot_projection_tools case_seed_stamp \
     caseALL_EXCLUDES_LEGACY_HOSTS case_pre_growth_pointer case_code_anchor_tool \
     case_session_metrics_in_plant case_source_index_placed \
-    case_plant_facts_index_no_fm case_plant_facts_declared case_plant_facts_partial \
+    case_plant_facts_index_no_fm case_plant_facts_declared case_plant_facts_partial case_plant_facts_unrecognised_lines \
     case_model_map_placed case_opencode_model_from_map case_opencode_no_map_row \
     case_opencode_check_drift case_prime_hook_scripts_placed \
     case_reinstall_engine_serves_hooks case_interpreter_floor case_stamp_tracking_lines \

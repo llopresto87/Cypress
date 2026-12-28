@@ -574,6 +574,9 @@ GA, GL, GR) is printed by the suite and named beside each Check line.
   engines writes no further engine backup.
 - **And:** unrecognized engine logic, a stale helper or a stale projection
   blocks handoff. A failed write or host check can follow earlier writes.
+  Verify every installed host even after partial placement. Include the
+  full set of applicable graph tools and the Claude router and reader.
+  A missing stamp cannot hide a restored protocol on an existing plant.
   Inspect the checkpoint and repeat the check on the applied plant.
   Rehearsal and live activation are separate evidence.
 - **Check:** test — tests/test-graft-tools.sh::case_graft_adopts_workflow (GR-ready)
@@ -595,11 +598,23 @@ GA, GL, GR) is printed by the suite and named beside each Check line.
   It flags ambiguous contract keys. An unreadable lint verdict blocks the
   rehearsal even when the same reader failed before placement.
 - **And:** only the reviewed digest, ratification and a new external backup
-  directory permit the bounded status move. Back up the entire write set
+  directory permit a bounded change to status, a matching index cell,
+  missing forward plan floors or the known Claude recovery matcher. Back up the entire write set
   before replacing a file. Refuse stale inputs, links and unresolved records.
   Recheck the output hashes. Preserve the decision body, coverage, trust
   choices, evidence and plan IDs. An interrupted writer can leave a prefix
   applied. Survey again before resuming.
+- **And:** report duplicate spawn IDs by occurrence and legacy references.
+  Preserve the history, project hooks and other settings. Record no inferred
+  worker closure, usage or approval. Keep local commands out of matcher diffs.
+- **And:** the spec index is read as the plant wrote it. A linked or emphasised
+  ID, a `Spec` header, a placeholder or planned row, a history table and a
+  status that agrees apart from case or annotation pass untouched. Two rows for
+  one ID in one table, a malformed ID, a live status with no spec file and an
+  annotated or unknown status that disagrees with the spec block. A blocked
+  spec file is reported on the file alone.
+- **And:** a heading outside §9 that names an existing §9 increment and carries
+  no `Phase:` or `Depends on:` field is a note and does not block the plan.
 - **Check:** test — tests/test-graft-tools.sh::case_graft_record_shapes (GR-shapes)
 
 ### Contract: GRAFT_RUN_EXCLUDES_ONLY_WHAT_IS_NAMED
@@ -930,6 +945,7 @@ before the change.
 | Risk (what breaks, for whom) | Test (file::name, lowest level) | Covers | Origin | Status |
 |---|---|---|---|---|
 | a stamped plant loses decisions or uses an incompatible record | tests/test-graft-tools.sh::case_graft_record_shapes | GRAFT_RECONCILES_RECORD_SHAPES | design | green |
+| an ordinary index table or a plan note blocks the record survey, or a real disagreement passes it | tests/test-graft-tools.sh::case_graft_ordinary_index_tables | GRAFT_RECONCILES_RECORD_SHAPES | design | green |
 | the version advances while the installed workflow stays behind or replacement loses plant test settings | tests/test-graft-tools.sh::case_graft_adopts_workflow | GRAFT_ADOPTS_THE_INSTALLED_WORKFLOW | design | green |
 | a graft rewrites, retargets or drops a plant's role adaptation, or passes one the running seed cannot compose | tests/test-graft-tools.sh::case_graft_preserves_role_adaptations | GRAFT_PRESERVES_ROLE_ADAPTATIONS | design | green |
 | a lost line in a graph source's backup is hidden by an adaptation that carries the same words, or a derived file's changes hide behind its generated section | tests/test-graft-tools.sh::case_audit_source_loss_is_found_at_its_owner | GRAFT_AUDIT_FINDS_SOURCE_LOSS_AT_ITS_OWNER | design | green |
@@ -1000,3 +1016,8 @@ before the change.
   (GR-x) and `graft-ready --reviewed-companion` (RC-a). The last stays subject
   to the owner's ratification. After review the template exemption, the prose
   reading and `--exclude` were narrowed (GA-O1, GA-K8, GA-K9, GR-y).
+- 2026-12-26. GR-plan-index extends the ratified record review to forward
+  readiness floors, canonical index status and the Claude recovery matcher.
+  Report historical assignments by occurrence without rewriting them.
+- 2026-12-26. Check retained hosts, installed routers and protocol restorations after partial placement.
+- 2026-12-28. GR-index-tables: ordinary spec index tables and plan notes no longer block the record survey.

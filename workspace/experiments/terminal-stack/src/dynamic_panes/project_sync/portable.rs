@@ -366,12 +366,29 @@ fn worker_loop(shared: &Shared) {
                     &mut dirty,
                 );
                 debounce = debounce.filter(|_| dirty.catalog || dirty.metadata);
-                // The old watch is closed before the new one subscribes; a HEAD
-                // it saw move but had not compared yet is compared here.
-                let git_head_version = previous.and_then(|old| old.git_head_version);
                 if let Some((target, plant)) = next {
                     let (watch, mut changes) =
                         Installed::new(&shared.wake, generation, target, plant, !carry);
+                    let mut previous = previous;
+                    // The old watch is still subscribed: what changed before the
+                    // new one was is queued on it, and read here. The catalog and
+                    // metadata changes are the ones a retarget carries.
+                    if let Some(old) = previous.as_mut().filter(|_| carry) {
+                        let notes = old.source.as_mut().map_or_else(Vec::new, Source::pending);
+                        let mut missed = Changes::default();
+                        for note in &notes {
+                            old.observe(note, &mut missed);
+                        }
+                        dirty.metadata |= missed.metadata;
+                        dirty.catalog |= missed.catalog;
+                        if missed.metadata || missed.catalog {
+                            let now = Instant::now();
+                            debounce.get_or_insert((now, now + QUIET));
+                        }
+                    }
+                    // A HEAD the old watch saw move but had not compared yet is
+                    // compared here.
+                    let git_head_version = previous.and_then(|old| old.git_head_version);
                     changes.catalog |= carry && git_head_version != watch.git_head_version;
                     publish(shared, generation, changes);
                     installed = Some(watch);
@@ -567,6 +584,19 @@ mod linux {
                 wake.drain();
                 return Wait::Woken;
             }
+            match self.read() {
+                Some(notes) => Wait::Notes(notes),
+                None => Wait::Failed,
+            }
+        }
+
+        /// The notifications queued now, without waiting.
+        pub(super) fn pending(&mut self) -> Vec<Note> {
+            self.read().unwrap_or_default()
+        }
+
+        /// Everything the descriptor holds; `None` when reading it failed.
+        fn read(&mut self) -> Option<Vec<Note>> {
             let mut notes = Vec::new();
             let mut buffer = [MaybeUninit::<u8>::uninit(); 4096];
             let mut reader = inotify::Reader::new(self.inotify.as_fd(), &mut buffer);
@@ -602,10 +632,10 @@ mod linux {
                         }
                     }
                     Err(Errno::AGAIN) => break,
-                    Err(_) => return Wait::Failed,
+                    Err(_) => return None,
                 }
             }
-            Wait::Notes(notes)
+            Some(notes)
         }
     }
 }
@@ -702,7 +732,8 @@ mod windows {
         loop {
             if state.woken {
                 state.woken = false;
-                state.raw.clear();
+                // Queued notifications stay: a retarget reads the old source's
+                // (`Source::pending`), and the next wait drops other sources'.
                 return Waited::Woken;
             }
             // Notifications from a superseded subscription set are stale.
@@ -803,6 +834,19 @@ mod windows {
                 Waited::Woken => Wait::Woken,
                 Waited::Raw(raw) => Wait::Notes(self.notes(raw)),
             }
+        }
+
+        /// The notifications queued now for this source, without waiting.
+        pub(super) fn pending(&mut self) -> Vec<Note> {
+            let mine = {
+                let mut state = self.signal.state.lock().unwrap();
+                let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut state.raw)
+                    .into_iter()
+                    .partition(|(source, _)| *source == self.serial);
+                state.raw = others;
+                mine
+            };
+            self.notes(mine.into_iter().map(|(_, raw)| raw).collect())
         }
 
         fn notes(&self, raw: Vec<Raw>) -> Vec<Note> {

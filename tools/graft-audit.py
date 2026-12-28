@@ -32,6 +32,7 @@ classifies:
               refreshes it only while its bytes equal the recorded hash, so a backup
               of it holds the corpus's earlier layer (SPEC-0001
               PLACED_PAGE_CARRIES_ITS_PROVENANCE)
+  FACTS-FILLED    only the plant facts edit reproduces the new index byte for byte
   SHAPE-MIGRATED  the backup tools/spec-convert.py left beside a plant spec when
               the steward ratified its conversion to the kinds form: the live
               spec is the backup plus the conversion's lines alone (SPEC-0010);
@@ -346,6 +347,16 @@ DELIVERED_TOOLS = {
     # the worth check (SPEC-0009); its baseline worth-baseline.txt is plant state
     "worth-check.py": "tools/worth-check.py",
 }
+
+
+def delivered_tools(stamp):
+    """Config-free graph tools this installation owes, for both ledger and readiness."""
+    tools = DELIVERED_TOOLS.copy()
+    if stamp.get("legal_corpus") != "yes":
+        tools.pop("legal-lint.py")
+    return tools
+
+
 # the graph engines: placed add-if-missing, then reconciled by
 # graft-graph-engine.py, which keeps the plant's config and comments
 ENGINE_FILES = ("graph-lint.py", "spec-lint.py", "grill-lint.py")
@@ -676,6 +687,23 @@ SPEC_CONVERT_LINES = {"- **Contract form:** kinds", "- **Trust path:** no", "- *
 SPEC_PATH_RE = re.compile(r"^docs/graph/specs/SPEC-[^/]+\.md$")
 
 
+def facts_filled(bak: Path, plant: Path) -> bool:
+    """Only exempt the exact seed edit. Keep all other index changes visible."""
+    helper = _ilu.spec_from_file_location(
+        "cypress_plant_facts", Path(__file__).resolve().with_name("plant_facts.py"))
+    facts = _ilu.module_from_spec(helper)
+    helper.loader.exec_module(facts)
+    try:
+        index = (plant / "docs/graph/index.md").resolve(strict=True)
+        if not index.is_relative_to(plant.resolve()):
+            return False
+        template = Path(__file__).resolve().parents[1] / "templates/knowledge-graph/index.md"
+        return facts.only_filled(bak.read_bytes().decode(), index.read_bytes().decode(),
+                                 template.read_text(encoding="utf-8"))
+    except (OSError, KeyError, ValueError):
+        return False
+
+
 def shape_migrated(bak: Path, rel: str, plant: Path) -> bool:
     """Whether a backup is the one tools/spec-convert.py left beside a plant
     spec: the live spec is the backup with only the conversion's lines added.
@@ -892,16 +920,30 @@ def adaptation_blocks(plant: Path) -> dict:
     ac = _agent_compose()
     if ac is None:
         return {}
+    from frontmatter import scalar  # the seed reader loaded by _agent_compose
     records, _ = ac.load_records(str(plant / GRAPH_HOME))
-    by_role = {}
+    by_role, ambiguous = {}, set()
     for r in records:
-        if ac.is_adaptation_candidate(r["meta"]) and r["dir"] == ac.ADAPTATION_HOME:
-            occ = getattr(r["meta"], "occurrences", {})
-            target = r["meta"].get("adapts")
-            if isinstance(target, str) and len(occ.get("adapts", ())) <= 1:
-                by_role.setdefault(target, []).append(r)
+        meta = r["meta"]
+        if not ac.is_adaptation_candidate(meta):
+            continue
+        claims = getattr(meta, "occurrences", {}).get("adapts", ())
+        if len(claims) > 1:
+            # Discarding the entire candidate makes a competing binding
+            # look unique. Every written target loses the exemption, even
+            # when a later value in the same node replaced it.
+            for _, raw in claims:
+                target = scalar(raw)
+                if isinstance(target, str):
+                    ambiguous.add(target)
+            continue
+        target = meta.get("adapts")
+        if isinstance(target, str) and r["dir"] == ac.ADAPTATION_HOME:
+            by_role.setdefault(target, []).append(r)
     out = {}
     for role, rs in by_role.items():
+        if role in ambiguous:
+            continue
         owners = [r for r in records if r["meta"].get("id") == role]
         if len(rs) == 1 and len(owners) == 1 and owners[0]["dir"] == "agents":
             try:
@@ -1225,8 +1267,10 @@ def audit_record(plant: Path, seed: Path, record: Path, before=None) -> int:
             live = (plant / rel).read_bytes()
             if rel == CODEX_HOOKS:
                 live = canonical_codex_hooks(live.decode(errors="replace")).encode()
+            elif rel == "CLAUDE.md":
+                live = kernel_body(live, _kernel_stamp(plant))
             if live == src.read_bytes():
-                print(f"  LOST        {rel} ({section}): {'matches' if rel == CODEX_HOOKS else 'byte-equal to'} the seed's "
+                print(f"  LOST        {rel} ({section}): {'matches' if rel in (CODEX_HOOKS, 'CLAUDE.md') else 'byte-equal to'} the seed's "
                       f"{src.relative_to(seed).as_posix()}; the plant delta the record "
                       f"claims is gone. Re-apply it from the newest backup that holds "
                       f"it, then run this again")
@@ -1384,7 +1428,7 @@ def audit_backups(plant: Path, seed: Path, opt: dict) -> int:
             if p.is_file() and not p.is_symlink() and s.startswith(date)]
     counts = {"IDENTICAL": 0, "DELTA": 0, "CUSTOMIZED": 0,
               "GENERATED": 0, "PLANT-OWNED": 0, "RETIRED": 0, "ORPHAN": 0,
-              "CORPUS-PLACED": 0, "SHAPE-MIGRATED": 0, "UNMAPPED": 0}
+              "CORPUS-PLACED": 0, "SHAPE-MIGRATED": 0, "FACTS-FILLED": 0, "UNMAPPED": 0}
     # the harness entries with no live graph home, read once: a backup of one
     # takes its verdict, and every one is named after the backup verdicts
     flags = harness_flags(plant, seed)
@@ -1405,6 +1449,9 @@ def audit_backups(plant: Path, seed: Path, opt: dict) -> int:
         # A ratified spec conversion (tools/spec-convert.py, SPEC-0010)
         # added its mechanical lines and nothing else: reported, not a
         # knowledge overwrite.
+        if rel == "docs/graph/index.md" and facts_filled(b, plant):
+            counts["FACTS-FILLED"] += 1
+            continue
         if shape_migrated(b, rel, plant):
             counts["SHAPE-MIGRATED"] += 1
             continue
@@ -1645,15 +1692,21 @@ def _standing_kernel_deviation(plant: Path):
 COMPOSE_IMPORT = "@AGENTS.md\n\n"  # install.sh COMPOSE_IMPORT and its blank line
 
 
-def _stamp_kernel_mode(plant: Path) -> str:
-    """The stamp's kernel_mode ("compose" or ""), SPEC-0001
-    HUB_KEPT_CANONICAL_IN_COMPOSE_MODE. An unreadable stamp reads as replace
-    mode, the stricter check: both files are then compared."""
+def _kernel_stamp(plant: Path) -> dict:
     try:
-        d = json.loads((plant / ".cypress/seed.json").read_text(encoding="utf-8"))
+        stamp = json.loads((plant / ".cypress/seed.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return ""
-    return d.get("kernel_mode", "") if isinstance(d, dict) else ""
+        stamp = {}
+    if not isinstance(stamp, dict):
+        stamp = {}
+    return stamp
+
+
+def kernel_body(data: bytes, stamp: dict) -> bytes:
+    """The installer-generated import is never evidence of a plant edit."""
+    if stamp.get("kernel_mode") == "compose":
+        return data.removeprefix(COMPOSE_IMPORT.encode())
+    return data
 
 
 def _kernel_currency(plant: Path, seed: Path) -> bool:
@@ -1677,13 +1730,35 @@ def _kernel_currency(plant: Path, seed: Path) -> bool:
     seed_txt = sk.read_text(errors="replace")
     seed_lines = seed_txt.splitlines()
     stale, extended = [], {}
-    compose = _stamp_kernel_mode(plant) == "compose"
+    stamp = _kernel_stamp(plant)
+    compose = stamp.get("kernel_mode") == "compose"
+    hosts = str(stamp.get("tools") or "").split()
     for name in ("AGENTS.md", "CLAUDE.md"):
         f = plant / name
-        if not f.exists() or (compose and name == "AGENTS.md"):
-            continue  # in compose mode AGENTS.md is the plant's own instruction hub
+        # A recorded install places both names, except that only Claude
+        # needs the import file when the plant keeps its own hub.
+        required = bool(hosts) and (not compose or name == "AGENTS.md" or "claude-code" in hosts)
+        if not f.is_file():
+            if required or f.is_symlink():
+                stale.append(name + " (missing)")
+            continue
+        if compose and name == "AGENTS.md":
+            if f.is_symlink():
+                stale.append(name + " (expected the plant's own hub)")
+            continue
         txt = f.read_text(errors="replace")
-        if compose and txt.startswith(COMPOSE_IMPORT):
+        # A failed mode switch can leave the import pointing back to its
+        # own file. A standing deviation only covers added instructions.
+        if (name == "CLAUDE.md" and txt.partition("\n")[0].strip() == COMPOSE_IMPORT.strip()
+                and (plant / "AGENTS.md").is_file() and f.samefile(plant / "AGENTS.md")):
+            print("  !! KERNEL STALE: CLAUDE.md and AGENTS.md share a file with "
+                  "an @AGENTS.md self-import. Restore the separate team hub or "
+                  "reconcile the instructions into one kernel without the import.")
+            return False
+        if compose:
+            if not txt.startswith(COMPOSE_IMPORT):
+                stale.append(name + " (missing @AGENTS.md import and blank line)")
+                continue
             txt = txt[len(COMPOSE_IMPORT):]
         if txt == seed_txt:
             continue

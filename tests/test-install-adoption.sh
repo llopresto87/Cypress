@@ -42,7 +42,7 @@ assert_clean_refusal() {   # $1=label $2=target $3=blocked relpath $4=adapter $5
     grep -qF "$rel" <<<"$out" || fail "$label: the error must name '$rel'"
     if [[ "$empty" == "empty" ]]; then
         local n; n="$(find "$tgt" -type f -not -name "$(basename "$rel")" | wc -l | tr -d ' ')"
-        [[ "$n" -eq 0 ]] || fail "$label: refusal must write NOTHING, found $n file(s)"
+        [[ "$n" -eq 0 ]] || fail "PREFLIGHT_REFUSES_BEFORE_WRITING ($label): refusal wrote $n file(s)"
     fi
 }
 
@@ -120,7 +120,7 @@ case_unrelated_trees() {  # D6 PREFLIGHT_SCOPED_TO_WRITTEN_TREES: Docker-owned t
   [[ $rc -eq 0 ]] || fail "unwritable trees the installer never writes must not refuse the install: $(tail -3 <<<"$out")"
   [[ -f "$P/.cypress/seed.json" ]] || fail "the install did not complete: no seed stamp"
   after="$(cd "$P" && find $trees | LC_ALL=C sort)"
-  [[ "$before" == "$after" ]] || fail "the install touched a tree it does not own"
+  [[ "$before" == "$after" ]] || fail "D6 PREFLIGHT_SCOPED_TO_WRITTEN_TREES: the install changed paths outside the written trees"
   ok "unwritable trees outside the written set do not block the install, and stay untouched"
 }
 
@@ -357,7 +357,7 @@ case_d5_recreated_list() {  # one plant, three checks, each in a subshell so one
     d5_assert_header "D5" "$(head -1 "$list")"
     got="$(tail -n +2 "$list")"
     [[ "$got" == "$(printf '%s\n' "${deleted[@]}" | sort -u)" ]] \
-        || fail "D5: the list file does not hold exactly the twelve re-created paths, sorted and unique. Got: $got"
+        || fail "D5 RECREATED_LIST_IS_COMPLETE: expected exactly the twelve re-created paths, sorted and unique. Got: $got"
     shown=0; plain="$(sed 's/^\[seed\] //' <<<"$out")"   # strip the installer's log prefix
     for rel in "${deleted[@]}"; do grep -qxF "  $rel" <<<"$plain" && shown=$((shown + 1)); done
     [[ $shown -eq 10 ]] || fail "D5: the console notice printed $shown of the twelve paths, expected ten"

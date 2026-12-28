@@ -64,11 +64,11 @@ OVERSIZED_LEAVES = frozenset({
 
 # How many live contracts in the seed's specs carry no test naming their slug.
 # Derived by `spec-lint.py --specs docs/specs --uncovered-budget`, never by hand.
-SPEC_UNCOVERED_BUDGET = 1
+SPEC_UNCOVERED_BUDGET = 0
 # How many live contracts only a comment in a test carries (spec-lint's WARN,
 # neither covered nor uncovered). Derived by `spec-lint.py --specs docs/specs
 # --comment-only-budget`, never by hand; it may only fall.
-SPEC_COMMENT_ONLY_BUDGET = 20
+SPEC_COMMENT_ONLY_BUDGET = 0
 # How many `green` §10 rows cite a test that does not NAME their contract.
 SPEC_ROW_UNBOUND_BUDGET = 0
 
@@ -863,8 +863,8 @@ INSTALL_WRITE_EXCEPTIONS = {
     ("place_kernel", "rm"): (1, "target", "removes the sibling before `ln -s`"),
     ("place_kernel", "ln"): (1, "target", "lays the project-local relative sibling link"),
     ("place_kernel", "cp"): (1, "target", "the no-symlink fallback kernel copy"),
-    ("fill_plant_facts", "embedded"): (1, "target",
-        "merges the plant's facts into docs/graph/index.md in place"),
+    ("fill_plant_facts", "embedded"): (2, "target",
+        "stages the plant facts and backs up the old index before replacement"),
     ("retire_codex_skills", "mv"): (1, "target",
         "retires a duplicate frozen Codex skill beside itself after native placement"),
     ("retire_copilot_hook_duplicates", "mv"): (1, "target",
@@ -909,7 +909,7 @@ def install_write_sites() -> dict:
     prefix = re.compile(r'^(?:if|elif|while|until|then|else|do|done|fi|esac|!|command)\s+')
     separators = re.compile(r'&&|\|\||[;|(){}]|(?<=\))\s')
     embedded = re.compile(r'\.write_text\s*\(|\.write_bytes\s*\(|'
-                          r'\bopen\s*\([^)]*[\'"][wa]b?[\'"]|\bshutil\.(?:copy|move)')
+                          r'\bopen\s*\([^)]*[\'"][wax]b?[\'"]|\btempfile\.NamedTemporaryFile\(|\bshutil\.(?:copy|move)')
     sites: dict = {}
     current = "<main>"
     in_string = False

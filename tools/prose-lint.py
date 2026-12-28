@@ -229,13 +229,16 @@ RANGE_LEFT_RE = re.compile(r"[A-Za-z§]?[A-Za-z0-9.]*\d$")
 RANGE_RIGHT_RE = re.compile(r"^[A-Za-z§]?[A-Za-z0-9.]*\d")
 
 
-def dash_hits(mlines):
+def dash_hits(mlines, filename=""):
     """(line number, matched text) for every dash used as a connector.
     An en dash spanning a range is not a connector, and a hyphen inside a word
     is a hyphen: neither counts."""
     hits = []
     for n, line in enumerate(mlines, 1):
-        for m in DASH_RE.finditer(line):
+        # The release parser requires "## X.Y.Z — ". Only that exact
+        # delimiter is structural. Keep scanning the rest of the heading.
+        heading = re.match(r"^## \d+\.\d+\.\d+ — ", line) if filename == "CHANGELOG.md" else None
+        for m in DASH_RE.finditer(line, heading.end() if heading else 0):
             if m.group(0) == "–":
                 left = re.search(r"[A-Za-z0-9.§]+$", line[:m.start()])
                 right = re.match(r"[A-Za-z0-9.§]+", line[m.end():])
@@ -716,7 +719,7 @@ def sample_rate(path: Path) -> float:
     §8, so the sample sets the allowance instead of the default."""
     mlines = mask(path.read_text(encoding="utf-8", errors="replace"))
     words = count_words(mlines)
-    return (len(dash_hits(mlines)) * 1000.0 / words) if words else 0.0
+    return (len(dash_hits(mlines, path.name)) * 1000.0 / words) if words else 0.0
 
 
 def scan(paths, globs=DEFAULT_GLOBS, strict=False, sample=None,
@@ -748,7 +751,7 @@ def scan(paths, globs=DEFAULT_GLOBS, strict=False, sample=None,
         mlines = mask(text)
         report.files += 1
         report.words += count_words(mlines)
-        for n, hit in dash_hits(mlines):
+        for n, hit in dash_hits(mlines, f.name):
             dashes.append((rel, n, hit))
         stem = f.name.lower()
         prev_ok = changelog_ok or stem.startswith(CHANGELOG_NAMES)
