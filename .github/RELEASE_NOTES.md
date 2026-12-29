@@ -13,7 +13,7 @@ A review of the changes since 14.0.0 found places where finished work could not 
 
 ### Upgrading
 
-This is the first tagged release since 14.0.0. If you are coming from 14.0.0, also read the 14.0.1 to 14.1.6 entries in `CHANGELOG.md`.
+This is the first tagged release since 14.0.0. If you are coming from 14.0.0, also read the 14.1.0 to 14.1.6 entries in `CHANGELOG.md`.
 
 Run the normal graft. A specification approved while a check result was recorded in it may report a changed scope once; approve it again. A wrapper that hides a test runner's exit code is now caught only when it prints a standard runner summary.
 

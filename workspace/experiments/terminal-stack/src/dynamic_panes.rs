@@ -290,11 +290,14 @@ mod relocate_tests {
 
     #[test]
     fn a_history_only_row_keeps_its_records_while_its_folder_is_there() {
-        let scratch = SyntheticProjects::create().unwrap();
-        let folder = scratch.working_directory(false).unwrap().canonicalize().unwrap();
+        let scratch = SyntheticProjects::create_in(&std::env::temp_dir()).unwrap();
+        // The app's own canonical form, which on Windows has no `\\?\` prefix.
+        let folder = crate::fsid::canonicalize(&scratch.working_directory(false).unwrap()).unwrap();
         let mut registry = registration::Registry::default();
         let (id, _) = registry.register(&folder, |_, _| Ok(())).unwrap();
         let saved = registry.get(id).unwrap().persistent_identity().unwrap();
+        // An open folder handle would stop the rename below on Windows.
+        drop(registry);
         let history = launcher::build_rows(&[], &[registration::LauncherRecord::new(folder.clone())], &|_| 0)
             .remove(0);
         assert_eq!(history.project, None);
