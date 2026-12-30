@@ -1,5 +1,4 @@
-//! The Bookmarks panel: folders without a plant from which a plain terminal can
-//! be reopened. It is the Projects launcher's sibling and is built from the
+//! The Bookmarks panel opens local folders and saved SSH targets. It is the Projects launcher's sibling and is built from the
 //! same pieces (the overlay shell, the panel geometry, the row geometry, the
 //! drawing helpers, the placement segments), so the two read and behave alike.
 //!
@@ -21,7 +20,7 @@ use super::launcher::{
 };
 use super::overlay::{place_panel, Bounds, OutsidePress, Overlay};
 use super::registration::{self, BookmarkRecord};
-use super::sidebar::ellipsise_middle;
+use super::ssh_dialog::{Folder, Focus as PanelFocus};
 use super::*;
 use crate::icons::{self, Icon};
 use crate::theme::tokens::tokens;
@@ -31,8 +30,7 @@ use std::path::{Path, PathBuf};
 /// One bookmark in the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Row {
-    /// The saved record's key: the folder's canonical path.
-    pub(super) key: PathBuf,
+    pub(super) key: Folder,
     pub(super) name: String,
     pub(super) path: String,
     pub(super) pinned: bool,
@@ -41,9 +39,32 @@ pub(super) struct Row {
     pub(super) available: bool,
 }
 
+pub(super) fn append_ssh(rows: &mut Vec<Row>, saved: &[ssh::Row]) {
+    for record in saved {
+        let target = &record.target;
+        if target.kind != ssh::Kind::Bookmark {
+            continue;
+        }
+        if saved.iter().any(|other| {
+            other.target.kind == ssh::Kind::Project && target.same_folder(&other.target)
+        }) {
+            continue;
+        }
+        rows.push(Row {
+            key: Folder::Ssh(target.clone()),
+            name: record.name.clone(),
+            path: format!("SSH {} · {}", target.destination, target.folder),
+            pinned: record.pinned,
+            last_opened: record.last_opened,
+            available: true,
+        });
+    }
+}
+
 /// What the panel asks `run()` to do.
 #[derive(Clone, Debug)]
 pub(super) enum Event {
+    Ssh(ssh_dialog::Event),
     Dismiss,
     Open {
         key: PathBuf,
@@ -86,7 +107,7 @@ pub(super) fn build_rows(
         .iter()
         .filter(|record| !is_project_folder(&record.path, registered))
         .map(|record| Row {
-            key: record.path.clone(),
+            key: Folder::Local(record.path.clone()),
             name: record.name.clone(),
             path: record.path.display().to_string(),
             pinned: record.pinned,
@@ -278,10 +299,21 @@ enum Hit {
     Pin(usize),
     More(usize),
     Footer,
+    AddSsh,
+}
+
+fn footer_focus(hit: Option<Hit>) -> PanelFocus {
+    match hit {
+        Some(Hit::Footer) => PanelFocus::Local,
+        Some(Hit::AddSsh) => PanelFocus::Ssh,
+        _ => PanelFocus::Search,
+    }
 }
 
 struct State {
     rows: Vec<Row>,
+    focus: PanelFocus,
+    ssh_width: i32,
     query: String,
     placement: Placement,
     /// Index into the shown list.
@@ -291,13 +323,15 @@ struct State {
     pressed: Option<Hit>,
     banner: Banner,
     /// The bookmark whose name the search field is editing.
-    renaming: Option<PathBuf>,
+    renaming: Option<Folder>,
 }
 
 impl State {
     fn new() -> Self {
         Self {
             rows: Vec::new(),
+            focus: PanelFocus::Search,
+            ssh_width: 120,
             query: String::new(),
             placement: Placement::Automatic,
             selected: 0,
@@ -365,7 +399,11 @@ impl State {
                 return Some(Hit::Placement(placement));
             }
         }
-        if frame.footer.contains(x, y) {
+        let [local, ssh] = ssh_dialog::footer(frame.footer, self.ssh_width);
+        if ssh.contains(x, y) {
+            return Some(Hit::AddSsh);
+        }
+        if local.contains(x, y) {
             return Some(Hit::Footer);
         }
         let (Item::Row(index), top) = self.item_at(&frame, x, y)? else {
@@ -457,11 +495,8 @@ fn paint(widget: &Widget, state: &State, now: u64) {
     };
     heading("Bookmarks", 14, 22, true, t.text_strong);
     let subtitle = match &state.renaming {
-        Some(key) => format!(
-            "Renaming {}: type a name, Enter saves, Esc cancels.",
-            launcher::folder_name(key)
-        ),
-        None => "Reopen a plain terminal in a folder that has no plant.".to_owned(),
+        Some(_) => "Type a bookmark name. Enter saves, Esc cancels.".to_owned(),
+        None => "Open a local or SSH folder in a new terminal.".to_owned(),
     };
     heading(&subtitle, 42, 13, false, t.muted);
     text(
@@ -498,7 +533,7 @@ fn paint(widget: &Widget, state: &State, now: u64) {
             8,
         );
     });
-    draw::set_draw_color(colour(if state.renaming.is_some() {
+    draw::set_draw_color(colour(if state.focus == PanelFocus::Search {
         t.accent_border
     } else {
         t.border_input
@@ -536,13 +571,15 @@ fn paint(widget: &Widget, state: &State, now: u64) {
     );
 
     // Placement.
-    super::sidebar::spaced_label(
-        "PLACEMENT",
-        ox + PAD + 2,
-        oy + PLACEMENT_Y,
-        SEGMENT_H,
-        colour(t.muted),
-    );
+    if !frame.compact {
+        super::sidebar::spaced_label(
+            "PLACEMENT",
+            ox + PAD + 2,
+            oy + PLACEMENT_Y,
+            SEGMENT_H,
+            colour(t.muted),
+        );
+    }
     for (placement, rect) in Placement::ALL.into_iter().zip(frame.segments) {
         let selected = state.placement == placement;
         let hovered = state.hover == Some(Hit::Placement(placement));
@@ -572,9 +609,9 @@ fn paint(widget: &Widget, state: &State, now: u64) {
     draw::set_draw_color(colour(t.border));
     draw::draw_line(
         ox + PAD,
-        oy + PLACEMENT_Y + SEGMENT_H + 10,
+        oy + frame.list.y - 6,
         ox + w - PAD,
-        oy + PLACEMENT_Y + SEGMENT_H + 10,
+        oy + frame.list.y - 6,
     );
 
     // The list, clipped to its viewport.
@@ -598,7 +635,7 @@ fn paint(widget: &Widget, state: &State, now: u64) {
                     &state.rows[*index],
                     *index,
                     selected_index == Some(*index),
-                    state.renaming.as_deref() == Some(state.rows[*index].key.as_path()),
+                    state.renaming.as_ref() == Some(&state.rows[*index].key),
                     state.hover,
                     state.pressed,
                     now,
@@ -668,60 +705,27 @@ fn paint(widget: &Widget, state: &State, now: u64) {
         }
     }
 
-    // Footer: add a folder.
-    let footer_hover = state.hover == Some(Hit::Footer);
-    fill_round(
-        frame.footer,
-        ox,
-        oy,
-        8,
-        if footer_hover && state.pressed == Some(Hit::Footer) {
-            t.accent_press
-        } else if footer_hover {
-            t.accent_hover
-        } else {
-            t.highlight_fill
-        },
-        Some(t.accent_border),
+    ssh_dialog::paint_footer(
+        (ox, oy), ssh_dialog::footer(frame.footer, state.ssh_width),
+        "Add folder…", state.focus, footer_focus(state.hover), footer_focus(state.pressed),
     );
-    icons::draw_in(
-        Icon::Plus,
-        ox + frame.footer.x + 6,
-        oy + frame.footer.y,
-        30,
-        frame.footer.h,
-        18,
-        t.link,
-    );
-    text(
-        "Add folder…",
-        R { x: frame.footer.x + 40, y: frame.footer.y, w: frame.footer.w - 80, h: frame.footer.h },
-        ox,
-        oy,
-        14,
-        true,
-        t.link,
-        Align::Left | Align::Inside,
-    );
-    icons::draw_in(
-        Icon::ChevronRight,
-        ox + frame.footer.x + frame.footer.w - 36,
-        oy + frame.footer.y,
-        28,
-        frame.footer.h,
-        16,
-        t.link,
-    );
-    text(
-        "Opening a bookmark starts a new plain terminal there. Existing sessions keep running.",
-        frame.caption,
-        ox,
-        oy,
-        11,
-        false,
-        t.muted,
-        Align::Left | Align::Inside,
-    );
+    if frame.show_caption {
+        text(
+            "Opening a bookmark starts a new terminal there. Existing sessions keep running.",
+            frame.caption,
+            ox,
+            oy,
+            11,
+            false,
+            t.muted,
+            Align::Left | Align::Inside,
+        );
+    }
+    if let Some(Hit::Row(index) | Hit::Open(index)) = state.hover {
+        if let Some(row) = state.rows.get(index) {
+            ssh_dialog::hover_destination(&row.key, frame.caption, ox, oy);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -780,9 +784,7 @@ fn paint_row(
         ink,
         Align::Left | Align::Inside,
     );
-    let path = ellipsise_middle(&launcher::home_abbreviated(&row.path), &|candidate| {
-        measure(candidate, 12, false) <= room
-    });
+    let path = row.key.path_line(&row.path, room);
     text(
         &path,
         R { x: parts.text_x, y: top + 32, w: room, h: 18 },
@@ -891,7 +893,7 @@ struct Shared {
     send: app::Sender<Action>,
     /// The search field and its hint, which the name editor borrows. Set once
     /// the widgets exist.
-    field: RefCell<Option<(Input, Frame)>>,
+    field: ssh_dialog::NameField,
 }
 
 /// The entries of a row's "…" menu.
@@ -937,7 +939,10 @@ impl Shared {
             }
             Hit::Pin(index) => {
                 if let Some(row) = row(index) {
-                    self.emit(Event::TogglePin { key: row.key });
+                    self.emit(match row.key {
+                        Folder::Local(key) => Event::TogglePin { key },
+                        Folder::Ssh(target) => Event::Ssh(ssh_dialog::Event::TogglePin(target)),
+                    });
                 }
             }
             Hit::More(index) => {
@@ -958,9 +963,13 @@ impl Shared {
                     MoreChoice::Rename => self.begin_rename(&row, canvas),
                     MoreChoice::OpenRight => self.open_row(&row, Some(Placement::Right), canvas),
                     MoreChoice::OpenBelow => self.open_row(&row, Some(Placement::Below), canvas),
-                    MoreChoice::Remove => self.emit(Event::Remove { key: row.key }),
+                    MoreChoice::Remove => self.emit(match row.key {
+                        Folder::Local(key) => Event::Remove { key },
+                        Folder::Ssh(target) => Event::Ssh(ssh_dialog::Event::Remove(target)),
+                    }),
                 }
             }
+            Hit::AddSsh => self.emit(Event::Ssh(ssh_dialog::Event::Add)),
             Hit::Footer => self.emit(Event::AddFolder),
         }
     }
@@ -973,25 +982,20 @@ impl Shared {
             return;
         }
         let placement = placement.unwrap_or_else(|| self.state.borrow().placement);
-        self.emit(Event::Open {
-            key: row.key.clone(),
-            name: row.name.clone(),
-            placement,
+        self.emit(match &row.key {
+            Folder::Ssh(target) => Event::Ssh(ssh_dialog::Event::Open(target.clone(), placement)),
+            Folder::Local(key) => Event::Open {
+                key: key.clone(),
+                name: row.name.clone(),
+                placement,
+            },
         });
     }
 
     /// The search field becomes the name editor for `row`.
     fn begin_rename(&self, row: &Row, canvas: &Widget) {
         self.state.borrow_mut().renaming = Some(row.key.clone());
-        let field = self.field.borrow().clone();
-        if let Some((mut input, mut placeholder)) = field {
-            input.set_value(&row.name);
-            placeholder.hide();
-            let _ = input.take_focus();
-            let length = input.value().len() as i32;
-            let _ = input.set_position(length);
-            let _ = input.set_mark(0);
-        }
+        self.field.begin(&row.name);
         canvas.clone().redraw();
     }
 
@@ -1004,12 +1008,7 @@ impl Shared {
             }
             state.query.clear();
         }
-        let field = self.field.borrow().clone();
-        if let Some((mut input, mut placeholder)) = field {
-            input.set_value("");
-            placeholder.show();
-            let _ = input.take_focus();
-        }
+        self.field.end();
         canvas.clone().redraw();
     }
 
@@ -1060,6 +1059,7 @@ fn handle_canvas(widget: &mut Widget, shared: &Rc<Shared>, event: fltk::enums::E
         fltk::enums::Event::Push => {
             let (x, y) = at(widget);
             let hit = shared.state.borrow().hit(widget.w(), widget.h(), x, y);
+            shared.state.borrow_mut().focus = PanelFocus::Search;
             shared.state.borrow_mut().pressed = hit;
             if let Some(Hit::Row(index) | Hit::Open(index)) = hit {
                 let mut state = shared.state.borrow_mut();
@@ -1117,7 +1117,8 @@ fn tooltip(hit: Hit) -> Option<&'static std::ffi::CStr> {
         Hit::Close => c"Close (Esc)",
         Hit::Pin(_) => c"Pin to the top, or unpin",
         Hit::More(_) => c"Rename, open in a split, or remove this bookmark",
-        Hit::Open(_) => c"Open a new plain terminal in this folder",
+        Hit::Open(_) => c"Open a new terminal in this folder",
+        Hit::AddSsh => c"Save an SSH folder without connecting",
         Hit::Footer => c"Choose a folder to bookmark",
         _ => return None,
     })
@@ -1157,8 +1158,9 @@ impl Bookmarks {
         let shared = Rc::new(Shared {
             state: RefCell::new(State::new()),
             send,
-            field: RefCell::new(None),
+            field: Default::default(),
         });
+        shared.state.borrow_mut().ssh_width = ssh_dialog::ssh_width();
         let dismiss: Rc<dyn Fn()> = Rc::new({
             let shared = shared.clone();
             move || shared.emit(Event::Dismiss)
@@ -1170,7 +1172,7 @@ impl Bookmarks {
         let mut placeholder = Frame::new(0, 0, 100, 24, None);
         overlay.panel.end();
 
-        *shared.field.borrow_mut() = Some((search.clone(), placeholder.clone()));
+        shared.field.attach(&search, &placeholder);
         canvas.draw({
             let shared = shared.clone();
             move |widget| {
@@ -1194,6 +1196,7 @@ impl Bookmarks {
                 // While a name is edited the field is not a filter.
                 if shared.state.borrow().renaming.is_none() {
                     let mut state = shared.state.borrow_mut();
+                    state.focus = PanelFocus::Search;
                     state.query = input.value();
                     state.selected = 0;
                     state.scroll = 0;
@@ -1213,6 +1216,11 @@ impl Bookmarks {
             let shared = shared.clone();
             let canvas = canvas.clone();
             move |input, event| match event {
+                fltk::enums::Event::Push => {
+                    shared.state.borrow_mut().focus = PanelFocus::Search;
+                    canvas.clone().redraw();
+                    false
+                }
                 fltk::enums::Event::KeyDown => {
                     let key = app::event_key();
                     // A name in progress keeps its editing keys and cannot be
@@ -1225,9 +1233,9 @@ impl Bookmarks {
                                 true
                             }
                             Key::Enter | Key::KPEnter => {
-                                shared.emit(Event::Rename {
-                                    key: row_key,
-                                    name: input.value(),
+                                shared.emit(match row_key {
+                                    Folder::Local(key) => Event::Rename { key, name: input.value() },
+                                    Folder::Ssh(target) => Event::Ssh(ssh_dialog::rename(target, input)),
                                 });
                                 true
                             }
@@ -1244,6 +1252,7 @@ impl Bookmarks {
                     let (w, h) = (canvas.w(), canvas.h());
                     let step = |delta: i32| {
                         let mut state = shared.state.borrow_mut();
+                        state.focus = PanelFocus::Search;
                         let shown = state.shown().len();
                         state.selected = step_selection(state.selected, delta, shown);
                         state.settle(w, h);
@@ -1261,11 +1270,21 @@ impl Bookmarks {
                         Key::PageUp => step(-5),
                         Key::PageDown => step(5),
                         Key::Enter | Key::KPEnter => {
-                            shared.open_selected(&canvas);
+                            let focus = shared.state.borrow().focus;
+                            shared.state.borrow_mut().focus = PanelFocus::Search;
+                            match focus {
+                                PanelFocus::Search => shared.open_selected(&canvas),
+                                PanelFocus::Local => shared.emit(Event::AddFolder),
+                                PanelFocus::Ssh => shared.emit(Event::Ssh(ssh_dialog::Event::Add)),
+                            }
+                            canvas.clone().redraw();
                             true
                         }
-                        // Tab would move focus out of the panel.
-                        Key::Tab => true,
+                        Key::Tab => {
+                            shared.state.borrow_mut().focus.step();
+                            canvas.clone().redraw();
+                            true
+                        }
                         _ => false,
                     }
                 }
@@ -1274,7 +1293,6 @@ impl Bookmarks {
         });
 
         placeholder.set_frame(fltk::enums::FrameType::NoBox);
-        placeholder.set_label("Find a folder by name or path…");
         placeholder.set_label_size(14);
         placeholder.set_align(Align::Left | Align::Inside);
 
@@ -1337,6 +1355,11 @@ impl Bookmarks {
         let field = search_field(&frame);
         self.search
             .resize(panel.x + field.x, panel.y + field.y, field.w, field.h);
+        self.placeholder.set_label(if frame.compact {
+            "Find by name or path…"
+        } else {
+            "Find a folder by name or path…"
+        });
         self.placeholder
             .resize(panel.x + field.x, panel.y + field.y, field.w, field.h);
         if self.search.value().is_empty() {
@@ -1349,6 +1372,7 @@ impl Bookmarks {
         {
             let mut state = self.shared.state.borrow_mut();
             state.rows = rows;
+            state.focus = PanelFocus::Search;
             state.query.clear();
             state.selected = 0;
             state.scroll = 0;
@@ -1371,8 +1395,20 @@ impl Bookmarks {
         self.canvas.redraw();
     }
 
+    pub(super) fn select_ssh(&mut self, target: &ssh::Target) {
+        self.end_rename();
+        self.shared.state.borrow_mut().query.clear();
+        self.search.set_value("");
+        self.placeholder.show();
+        self.select(|key| matches!(key, Folder::Ssh(saved) if saved.same_folder(target)));
+    }
+
     /// Select (and scroll to) the row of the folder saved under `key`, if shown.
     pub(super) fn select_key(&mut self, key: &Path) {
+        self.select(|folder| folder == &key);
+    }
+
+    fn select(&mut self, matches: impl Fn(&Folder) -> bool) {
         if !self.is_open() {
             return;
         }
@@ -1381,7 +1417,7 @@ impl Bookmarks {
             let Some(position) = state
                 .shown()
                 .iter()
-                .position(|&index| state.rows[index].key == key)
+                .position(|&index| matches(&state.rows[index].key))
             else {
                 return;
             };

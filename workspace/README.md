@@ -14,7 +14,7 @@
 
 </div>
 
-It is for people who run coding agents in [CYPRESS](../README.md) projects. CYPRESS keeps a project's specifications, decisions and runbooks as documents in the repository, and this window puts them beside the agent that is working on the code. Run Claude Code, OpenCode, Codex, Prime Agent or a plain shell in up to 64 panes. Each pane knows which project folder it belongs to, and a printed `SPEC-0004` or a file path opens in a document inspector when you click it. A project without CYPRESS still gets terminals and session resume, with no project records in the sidebar.
+It is for people who run coding agents in [CYPRESS](../README.md) projects. CYPRESS keeps a project's specifications, decisions and runbooks as documents in the repository, and this window puts them beside the agent that is working on the code. Run Claude Code, OpenCode, Codex, Prime Agent or a plain shell in up to 64 panes. In a local project console, a printed `SPEC-0004` or a file path opens in a document inspector when you click it. A project without CYPRESS still gets terminals and session resume, with no project records in the sidebar.
 
 ![The CYPRESS Workspace in the Dark theme: a sidebar listing a project's specifications, a project console and a plain terminal side by side, and the document inspector showing a rendered specification with its table.](../docs/assets/workspace/hero-dark.webp)
 
@@ -72,6 +72,16 @@ A paste with line breaks asks for confirmation only while the multiline-paste
 warning (Settings › Behaviour) is on, which it is not by default, and never
 when the program has enabled bracketed paste.
 
+### Open an SSH folder
+
+1. Set up your system OpenSSH client first. Verify the host key independently and make sure the remote account accepts your public key. The matching private key must be usable without a prompt, for example through your SSH agent. Use a trusted SSH config alias for a custom port or identity.
+2. In **Projects** (**Ctrl+Shift+P**) or **Bookmarks** (**Ctrl+Shift+B**), choose **Add SSH…**. Enter a destination such as `dev@build-box` and an absolute remote folder such as `/srv/orchard`. Choose **Shell** or a program installed on the remote host. **Save** records the folder without connecting.
+3. Choose **Open** to start a terminal there. The remote login shell must understand POSIX shell commands. Remote files stay on the host and are unavailable to the document inspector. If connection or folder access fails, correct the problem and choose **Start console** to retry.
+
+Restored panes wait for **Start console**. With **Resume coding sessions when starting a restored pane** enabled, a remote Claude Code, OpenCode, Codex or Prime Agent pane asks that agent for the **latest session in the folder**. That can differ from the last conversation you saw. If several panes share the same destination, folder and agent across workspaces, each starts fresh. **Open** from a list always starts fresh.
+
+Choose **tmux** or **GNU Screen** explicitly to rejoin a surviving terminal session on restore. With resume off, each restored pane starts fresh. A missing program or failed resume leaves you in a new remote shell in the saved folder.
+
 ### The project's documents next to the terminal
 
 The sidebar lists the project's collections: specifications, decisions, design notes, verification, runbooks and the rest of the graph. The inspector opens one document at a time as rendered Markdown, with a Source view, an outline, tables and find. The inspector only reads: it never writes to a project. When an agent prints `SPEC-0012`, an ADR identifier or the path of a project file, a plain click opens it. A click on a path works only for an existing regular file inside that project folder; paths outside it, through a symbolic link or into `.git` and `node_modules` never open. **Shift+click** opens the reference without sending the click to the program that printed it.
@@ -83,7 +93,7 @@ cannot establish that the current change is accepted.
 
 ### Agent sessions that resume after the window closes
 
-The Workspace records which agent ran where. At most every five seconds the Workspace looks at the processes under each running pane and notes which of the four supported tools is running, and which session it is using. It reads only process and session-record metadata, never conversation content. When you start a restored pane with **Start console**, the Workspace resumes that pane's own session with the tool's resume option, for example `claude --resume <id>`. Where two panes of the same tool share one folder and the records cannot tell them apart, the pane starts fresh instead of guessing. If the tool exits with an error within 45 seconds of a resume (for example because it no longer has that session), the pane becomes a plain terminal in the project folder and says so. The behaviour has a switch in **Settings**, on by default. The process checks were run on Linux; on Windows only executables named `claude.exe`, `opencode.exe`, `codex.exe` or `prime-agent.exe` are recognised. It was tested with stand-in programs and the tools' record formats as they exist today, not with the real tools resuming.
+For local panes, the Workspace records which agent ran where. At most every five seconds the Workspace looks at the processes under each running local pane and notes which of the four supported tools is running, and which session it is using. It reads only process and session-record metadata, never conversation content. When you start a restored pane with **Start console**, the Workspace resumes that pane's own session with the tool's resume option, for example `claude --resume <id>`. Where two panes of the same tool share one folder and the records cannot tell them apart, the pane starts fresh instead of guessing. If the tool exits with an error within 45 seconds of a resume (for example because it no longer has that session), the pane becomes a plain terminal in the project folder and says so. The behaviour has a switch in **Settings**, on by default. The process checks were run on Linux; on Windows only executables named `claude.exe`, `opencode.exe`, `codex.exe` or `prime-agent.exe` are recognised. It was tested with stand-in programs and the tools' record formats as they exist today, not with the real tools resuming.
 
 ### Themes and colours
 
@@ -130,7 +140,7 @@ The application is one process that owns the window. Each pane's shell or tool i
 - macOS: the pinned build and package flow is checked on Apple Silicon.
 - Windows: a GUI-subsystem program that opens no console window and links only Windows system DLLs.
 
-Settings, bookmarks and the window layout are saved in `~/.cypress-workspace` (`%LOCALAPPDATA%\cypress-workspace` on Windows). On Unix the application refuses that folder unless only you can use it. Terminal contents are never saved, only the scrollback limit. Saved panes come back stopped and start only when you choose **Start console**. The application's own source contains no networking code; on Linux and macOS its parts talk over local Unix sockets only. To remove the Workspace, delete the clone and, if you want your settings gone, the folder above.
+Settings, bookmarks and the window layout are saved in `~/.cypress-workspace` (`%LOCALAPPDATA%\cypress-workspace` on Windows). On Unix the application refuses that folder unless only you can use it. Terminal contents are never saved, only the scrollback limit. Saved panes come back stopped and start only when you choose **Start console**. SSH panes use the system SSH client for network connections. Saving the first SSH row or pane upgrades `workspace.json` to version 9. Older builds refuse that file even after the last SSH entry is removed, so keep a pre-SSH backup if you plan to downgrade. To remove the Workspace, delete the clone and, if you want your settings gone, the folder above.
 
 ## Trust and limits
 

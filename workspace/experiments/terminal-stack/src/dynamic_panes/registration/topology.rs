@@ -2,6 +2,7 @@
 
 use super::registry::SavedIdentity;
 use crate::dynamic_panes::harness_resume::{self, Record};
+use crate::dynamic_panes::ssh;
 use crate::pane_layout::{default_workspace_name, Axis, ConsoleId, Layout, NodeId, MAX_WORKSPACES};
 use serde_json::{json, Value};
 use std::io;
@@ -11,22 +12,24 @@ const MAX_NODES: usize = 127;
 pub(in crate::dynamic_panes) const MAX_SAVED_CONSOLES: usize = MAX_NODES.div_ceil(2);
 const RATIO_UNITS: f64 = 10_000.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum SavedNode {
     Split(Axis, u16),
     Console(Option<SavedIdentity>),
     /// A plain terminal: a console that belongs to no project. It carries no
     /// identity and no path; restoring it makes a stopped placeholder.
     Terminal,
+    Ssh(ssh::Pane),
 }
 
 /// What a console contributes to the saved layout.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::dynamic_panes) enum SavedConsole {
     /// A project console, with the project's identity when it is known.
     Project(Option<SavedIdentity>),
     /// A plain terminal (no project).
     Terminal,
+    Ssh(ssh::Pane),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -104,6 +107,7 @@ pub(in crate::dynamic_panes) struct RestoredLayout {
     pub titles: Vec<(ConsoleId, String)>,
     /// The consoles that were plain terminals; their identity above is `None`.
     pub terminals: Vec<ConsoleId>,
+    pub ssh: Vec<(ConsoleId, ssh::Pane)>,
     /// The start folder of the plain terminals that had one saved.
     pub cwds: Vec<(ConsoleId, std::path::PathBuf)>,
     /// The harness session each console had, for the consoles that had one.
@@ -194,8 +198,9 @@ impl LayoutRevision {
             .map(sanitize_title)
             .filter(|name| !name.is_empty());
         let (workspaces, current) =
-            decode_workspaces(&value["workspaces"], &value["workspace"], saved.console_count());
+            decode_workspaces(&value["workspaces"], &value["workspace"], saved.console_count())?;
         saved.workspaces = workspaces;
+        saved.validate_ssh()?;
         saved.current = current;
         Ok(Self { revision, saved })
     }
@@ -250,6 +255,7 @@ impl LayoutRevision {
                 "Another window saved a newer layout; its layout was kept",
             ));
         }
+        edit.saved.validate_ssh()?;
         self.revision = if self.revision < u128::from(u64::MAX - 1) {
             self.revision + 1
         } else {
@@ -291,13 +297,15 @@ impl SavedLayout {
                     .ok_or_else(invalid)?,
             )
         };
-        let consoles = nodes
+        let leaves: Vec<_> = nodes
             .iter()
             .filter(|node| !matches!(node, SavedNode::Split(..)))
-            .count();
-        let terminal_leaves: Vec<bool> = nodes
+            .collect();
+        let consoles = leaves.len();
+        let mut sessions = harness_resume::decode_saved(&value["sessions"], consoles);
+        sessions.retain(|(index, _)| !matches!(leaves[*index], SavedNode::Ssh(_)));
+        let terminal_leaves: Vec<bool> = leaves
             .iter()
-            .filter(|node| !matches!(node, SavedNode::Split(..)))
             .map(|node| matches!(node, SavedNode::Terminal))
             .collect();
         Ok(Self {
@@ -306,7 +314,7 @@ impl SavedLayout {
             titles: decode_titles(&value["titles"], consoles),
             minimized: decode_minimized(&value["minimized"], consoles),
             cwds: decode_cwds(&value["cwds"], &terminal_leaves),
-            sessions: harness_resume::decode_saved(&value["sessions"], consoles),
+            sessions,
             ..Self::default()
         })
     }
@@ -317,6 +325,7 @@ impl SavedLayout {
             .iter()
             .map(|node| match node {
                 SavedNode::Console(identity) => json!({ "project": identity }),
+                SavedNode::Ssh(pane) => json!({ "ssh": pane.encode() }),
                 SavedNode::Terminal => json!({ "terminal": true }),
                 SavedNode::Split(axis, ratio) => json!({
                     "split": match axis {
@@ -376,8 +385,28 @@ impl SavedLayout {
             .any(|saved| saved.nodes.contains(&SavedNode::Console(Some(identity))))
     }
 
-    /// Whether any saved console is a plain terminal. Only such a layout needs
-    /// a file version that an older build refuses to read.
+    fn ssh_panes(&self) -> impl Iterator<Item = &ssh::Pane> {
+        self.all().flat_map(|saved| &saved.nodes).filter_map(|node| match node {
+            SavedNode::Ssh(pane) => Some(pane),
+            _ => None,
+        })
+    }
+
+    pub(super) fn has_ssh(&self) -> bool {
+        self.ssh_panes().next().is_some()
+    }
+
+    fn validate_ssh(&self) -> io::Result<()> {
+        let mut names = std::collections::HashSet::new();
+        for pane in self.ssh_panes() {
+            pane.validate()?;
+            if !names.insert(&pane.session) {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn has_terminal(&self) -> bool {
         self.all().any(|saved| saved.nodes.contains(&SavedNode::Terminal))
     }
@@ -496,10 +525,12 @@ impl SavedLayout {
                     {
                         saved.titles.push((leaf, title));
                     }
-                    if let Some(record) = session(id) {
-                        saved.sessions.push((leaf, record));
-                    }
                     let kind = console(id);
+                    if !matches!(kind, SavedConsole::Ssh(_)) {
+                        if let Some(record) = session(id) {
+                            saved.sessions.push((leaf, record));
+                        }
+                    }
                     if kind == SavedConsole::Terminal {
                         if let Some(path) = folder(id).filter(|path| cwd_storable(path)) {
                             saved.cwds.push((leaf, path.to_string_lossy().into_owned()));
@@ -509,6 +540,7 @@ impl SavedLayout {
                     saved.nodes.push(match kind {
                         SavedConsole::Project(identity) => SavedNode::Console(identity),
                         SavedConsole::Terminal => SavedNode::Terminal,
+                        SavedConsole::Ssh(pane) => SavedNode::Ssh(pane),
                     });
                 }
                 NodeId::Split(id) => {
@@ -551,6 +583,7 @@ impl SavedLayout {
         let mut layout = Layout::starting_after(last_id);
         let mut consoles = Vec::new();
         let mut terminals = Vec::new();
+        let mut ssh = Vec::new();
         let mut pending = Vec::new();
         if !self.nodes.is_empty() {
             pending.push(layout.open_first().ok_or_else(invalid)?);
@@ -559,6 +592,10 @@ impl SavedLayout {
             let id = pending.pop().ok_or_else(invalid)?;
             match *node {
                 SavedNode::Console(identity) => consoles.push((id, identity)),
+                SavedNode::Ssh(ref pane) => {
+                    consoles.push((id, None));
+                    ssh.push((id, pane.clone()));
+                }
                 SavedNode::Terminal => {
                     consoles.push((id, None));
                     terminals.push(id);
@@ -613,6 +650,7 @@ impl SavedLayout {
             consoles,
             titles,
             terminals,
+            ssh,
             cwds,
             sessions,
             selected,
@@ -630,7 +668,13 @@ impl SavedLayout {
 /// A missing or empty name is left empty (the window gives the default one).
 /// The shown index follows its entry; when that entry was dropped, or the index
 /// is damaged, the first workspace shows.
-fn decode_workspaces(value: &Value, shown: &Value, first: usize) -> (Vec<(String, SavedLayout)>, usize) {
+/// A malformed SSH leaf invalidates the layout even in another workspace:
+/// dropping that pane could incorrectly make another pane eligible for resume.
+fn decode_workspaces(
+    value: &Value,
+    shown: &Value,
+    first: usize,
+) -> io::Result<(Vec<(String, SavedLayout)>, usize)> {
     let mut kept = Vec::new();
     let mut current = 0;
     let wanted = shown.as_u64().and_then(|index| usize::try_from(index).ok()).unwrap_or(0);
@@ -646,9 +690,17 @@ fn decode_workspaces(value: &Value, shown: &Value, first: usize) -> (Vec<(String
             continue;
         }
         let Ok(saved) = SavedLayout::decode_fields(entry) else {
+            if entry["nodes"].as_array().is_some_and(|nodes| {
+                nodes.iter().any(|node| node.get("ssh").is_some())
+            }) {
+                return Err(invalid());
+            }
             continue;
         };
         if saved.restore_after(0).is_err() || total + saved.console_count() > MAX_SAVED_CONSOLES {
+            if saved.has_ssh() {
+                return Err(invalid());
+            }
             continue;
         }
         total += saved.console_count();
@@ -658,7 +710,7 @@ fn decode_workspaces(value: &Value, shown: &Value, first: usize) -> (Vec<(String
             current = kept.len();
         }
     }
-    (kept, current)
+    Ok((kept, current))
 }
 
 /// The saved titles, tolerantly: a value that is not an array of
@@ -739,6 +791,12 @@ fn decode_minimized(value: &Value, consoles: usize) -> Vec<usize> {
 
 fn decode_node(value: &Value) -> io::Result<SavedNode> {
     let record = value.as_object().ok_or_else(invalid)?;
+    if let Some(ssh) = record.get("ssh") {
+        if record.len() != 1 {
+            return Err(invalid());
+        }
+        return ssh::Pane::decode(ssh).map(SavedNode::Ssh).ok_or_else(invalid);
+    }
     if let Some(terminal) = record.get("terminal").filter(|_| record.len() == 1) {
         return if terminal == &Value::Bool(true) {
             Ok(SavedNode::Terminal)

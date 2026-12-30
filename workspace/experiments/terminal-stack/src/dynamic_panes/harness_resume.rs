@@ -786,7 +786,7 @@ impl Watch {
 pub(super) fn running_roots(panes: &HashMap<ConsoleId, super::Pane>) -> Vec<(ConsoleId, Option<u32>)> {
     panes
         .iter()
-        .filter(|(_, pane)| pane.is_running())
+        .filter(|(_, pane)| pane.remote.is_none() && pane.is_running())
         .map(|(id, pane)| {
             let pid = pane
                 .session
@@ -805,7 +805,7 @@ const TYPED_WAKE: Duration = Duration::from_millis(150);
 /// waking while one still waits.
 pub(super) fn type_due(watch: &mut Watch, panes: &HashMap<ConsoleId, super::Pane>, now: Instant) {
     for console in watch.typed.keys().copied().collect::<Vec<_>>() {
-        let session = panes.get(&console).filter(|pane| pane.is_running()).and_then(|pane| pane.session.clone());
+        let session = panes.get(&console).filter(|pane| pane.remote.is_none() && pane.is_running()).and_then(|pane| pane.session.clone());
         let drawn = session
             .as_ref()
             .and_then(|session| session.try_borrow().ok().map(|session| session.has_drawn()))

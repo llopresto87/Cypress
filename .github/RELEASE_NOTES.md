@@ -1,20 +1,18 @@
-## 14.1.7 — stop blocking finished work (2026-12-28)
+## 14.2.0 — open SSH folders in the Workspace (2026-12-30)
 
-A review of the changes since 14.0.0 found places where finished work could not be accepted, and one guard that had weakened. These are fixed.
+CYPRESS Workspace 0.4.0 can save a folder on another machine as a project or a bookmark and open a terminal in it over SSH. The rest of CYPRESS is unchanged from 14.1.7.
 
-- The shell guard again checks `bash -c`, `sh -c` and `eval` commands behind wrappers such as `flock`, `watch` and `xargs`.
-- A replaced review no longer blocks delivery. Repeated spawn rows from older logs count once. A real ID collision can be cleared with `brief.py --reconcile ID --evidence REF`, which leaves the logs as they are.
-- Runs with an empty Rust or Go test target can pass when other tests ran. Ordinary log lines no longer turn a passing run into a failure.
-- An increment can delete a file if its row declares it under `Files deleted:`. Paths with brackets or parentheses can be reviewed.
-- A re-install no longer stops halfway on a `plant:` block with lists or hyphenated keys.
-- The spec and plan checks again catch open rows under a renamed status column, and accept punctuation, fenced headings and progress tables. Grafts accept ordinary spec index tables.
-- Recovery after `cd` records the files that were read.
-- CYPRESS Workspace: middle click pastes the newest selection on X11, Relocate keeps history with a folder that still exists, and several clipboard, file-watch and settings-loading faults are fixed.
+- **Add SSH…** in Projects and Bookmarks saves a destination, a remote folder and what to start there: a shell, Claude Code, OpenCode, Codex or Prime Agent.
+- A restored pane waits for **Start console**. If resume is on, it then asks the remote agent for its latest session in that folder. When several panes share the same destination, folder and agent, each starts fresh.
+- tmux and GNU Screen are optional. Choose one to rejoin a terminal session that is still running on the remote host.
+- If the connection or the folder fails, the pane says so and stays remote. It never falls back to a local terminal.
 
-### Upgrading
+### Before you use it
 
-This is the first tagged release since 14.0.0. If you are coming from 14.0.0, also read the 14.1.0 to 14.1.6 entries in `CHANGELOG.md`.
+Your system OpenSSH client must already trust the host and log in with a key that needs no prompt. The remote login shell must understand POSIX commands. Remote files do not open in the document inspector.
 
-Run the normal graft. A specification approved while a check result was recorded in it may report a changed scope once; approve it again. A wrapper that hides a test runner's exit code is now caught only when it prints a standard runner summary.
+Saving the first SSH folder upgrades `workspace.json` to version 9, and older Workspace builds refuse that file. Back up `~/.cypress-workspace` (`%LOCALAPPDATA%\cypress-workspace` on Windows) first if you may go back.
 
-The Workspace changes were tested on macOS. The Linux and Windows code was type-checked at most, and nothing was run on either.
+### Verification limits
+
+SSH was tested on Linux with a stand-in client, and with real tmux and GNU Screen sessions on the same machine. It has not been tested against a live remote host, or by hand on macOS or Windows.

@@ -4,7 +4,7 @@ use super::{
     registry::{durable_device, saved_identity, Project, SavedIdentity},
     topology::{LayoutEdit, LayoutRevision},
 };
-use crate::dynamic_panes::scrollback::Limit;
+use crate::dynamic_panes::{scrollback::Limit, ssh};
 use crate::{
     terminal_geometry::TextSize,
     terminal_palette::{Mode as PaletteMode, Overrides as PaletteOverrides, Token as PaletteToken},
@@ -32,6 +32,8 @@ const UI_COLORS_VERSION: u64 = 7;
 /// readable by the previous build; the previous build refuses a version it does
 /// not know instead of reading a node it cannot place.
 const TERMINAL_VERSION: u64 = 8;
+/// Older builds must refuse a file containing SSH folders or pane snapshots.
+const SSH_VERSION: u64 = 9;
 const NAME: &str = "workspace.json";
 const LEGACY_NAME: &str = "projects-v1.json";
 
@@ -284,6 +286,7 @@ pub(in crate::dynamic_panes) struct SavedWorkspace {
     /// The Bookmarks list: folders without a plant that a plain terminal can
     /// reopen in. Optional in the file; never changes the schema version.
     pub(in crate::dynamic_panes) bookmarks: Vec<BookmarkRecord>,
+    pub(in crate::dynamic_panes) ssh_folders: Vec<ssh::Row>,
     /// The keyboard shortcut overrides, id and chord text (`shortcut_prefs`).
     /// Optional in the file; never changes the schema version.
     pub(in crate::dynamic_panes) shortcuts: Vec<(String, String)>,
@@ -451,7 +454,7 @@ impl Preferences {
             ));
         }
         let value: Value = serde_json::from_slice(&bytes)?;
-        let version = supported_version(&value, TERMINAL_VERSION)?;
+        let version = supported_version(&value, SSH_VERSION)?;
         let list = value["projects"]
             .as_array()
             .filter(|list| list.len() <= 64)
@@ -533,6 +536,7 @@ impl Preferences {
             window,
             launcher: decode_launcher(&value["launcher"]),
             bookmarks: bookmark_prefs::decode(&value["bookmarks"]),
+            ssh_folders: super::ssh_prefs::decode(&value["ssh_folders"]),
             shortcuts: super::shortcut_prefs::decode(&value["shortcuts"]),
             appearance,
             layout,
@@ -584,6 +588,14 @@ impl Preferences {
         let mut saved = self.load()?;
         edit.apply(&mut saved.bookmarks);
         self.write(&saved)
+    }
+
+    fn save_ssh(&self, edit: ssh::Edit) -> io::Result<Vec<ssh::Row>> {
+        let _lock = DirectoryLock::acquire(&self.0)?;
+        let mut saved = self.load()?;
+        edit.apply(&mut saved.ssh_folders)?;
+        self.write(&saved)?;
+        Ok(saved.ssh_folders)
     }
 
     pub(in crate::dynamic_panes) fn save_window(
@@ -776,8 +788,13 @@ impl Preferences {
             })
         });
         // An older writer checks the file version before attempting to
-        // repair a layout it cannot decode. Keep v4 once it has been written.
-        let version = if saved.schema_version >= TERMINAL_VERSION
+        // repair a layout it cannot decode. Never downgrade a newer file.
+        let version = if saved.schema_version >= SSH_VERSION
+            || !saved.ssh_folders.is_empty()
+            || saved.layout.saved.has_ssh()
+        {
+            SSH_VERSION
+        } else if saved.schema_version >= TERMINAL_VERSION
             || (!saved.layout_damaged && saved.layout.saved.has_terminal())
         {
             TERMINAL_VERSION
@@ -833,6 +850,9 @@ impl Preferences {
         }
         if saved.appearance.pane_bar_half {
             document["appearance"]["pane_bar_height"] = json!("half");
+        }
+        if !saved.ssh_folders.is_empty() {
+            document["ssh_folders"] = super::ssh_prefs::encode(&saved.ssh_folders);
         }
         if !saved.bookmarks.is_empty() {
             document["bookmarks"] = bookmark_prefs::encode(&saved.bookmarks);
@@ -2847,6 +2867,7 @@ pub(in crate::dynamic_panes) enum RestoreUpdate {
         checking: std::collections::HashSet<SavedIdentity>,
         launcher: Vec<LauncherRecord>,
         bookmarks: Vec<BookmarkRecord>,
+        ssh_folders: Vec<ssh::Row>,
         shortcuts: Vec<(String, String)>,
     },
     Project(Project),
@@ -2896,6 +2917,7 @@ pub(in crate::dynamic_panes) fn start_restore(
                 checking,
                 launcher,
                 bookmarks,
+                ssh_folders: saved.ssh_folders,
                 shortcuts,
             }) {
                 return;
@@ -2950,6 +2972,7 @@ pub(in crate::dynamic_panes) enum PreferenceEdit {
     Window(Option<(i32, i32)>, Option<LayoutEdit>),
     Launcher(u64, LauncherRecord),
     Bookmark(u64, BookmarkEdit),
+    Ssh(u64, ssh::Edit),
     /// Replace the shortcut overrides.
     Shortcuts(u64, Vec<(String, String)>),
 }
@@ -2963,6 +2986,7 @@ pub(in crate::dynamic_panes) enum PreferenceResult {
     Window(io::Result<()>),
     Launcher(u64, io::Result<()>),
     Bookmark(u64, io::Result<()>),
+    Ssh(u64, io::Result<Vec<ssh::Row>>),
     Shortcuts(u64, io::Result<()>),
 }
 
@@ -3032,6 +3056,9 @@ impl Writes {
                         }
                         PreferenceEdit::Launcher(request, record) => {
                             PreferenceResult::Launcher(request, store.save_launcher(record))
+                        }
+                        PreferenceEdit::Ssh(request, edit) => {
+                            PreferenceResult::Ssh(request, store.save_ssh(edit))
                         }
                         PreferenceEdit::Bookmark(request, edit) => {
                             PreferenceResult::Bookmark(request, store.save_bookmark(edit))
@@ -3112,6 +3139,9 @@ impl Writes {
                             PreferenceEdit::Window(..) => PreferenceResult::Window(Err(result)),
                             PreferenceEdit::Launcher(request, _) => {
                                 PreferenceResult::Launcher(request, Err(result))
+                            }
+                            PreferenceEdit::Ssh(request, _) => {
+                                PreferenceResult::Ssh(request, Err(result))
                             }
                             PreferenceEdit::Bookmark(request, _) => {
                                 PreferenceResult::Bookmark(request, Err(result))

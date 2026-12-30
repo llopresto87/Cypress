@@ -208,9 +208,8 @@ is untouched. Such a pane shows "No project" in the sidebar, counts as a console
 but not as a plant, and says so when a reference in it is clicked.
 
 A plain terminal is saved in the layout as `{"terminal": true}`. The preferences
-file moves to version 8 only once such a pane is saved; a file without one stays
-at version 7 and a version 7 file still loads. A build that predates version 8
-refuses a version 8 file rather than misreading the node.
+file requires at least version 8 once such a pane is saved. Older local files
+still load and keep their version until a newer feature needs it.
 
 Wherever a project folder is asked for (the launcher's "Open project directory…"
 and Relocate…, and the registration form's Browse… button) the app opens
@@ -269,6 +268,39 @@ and in the home folder otherwise.
 Reading a shell's folder works on Linux (`/proc/<pid>/cwd`) and macOS
 (`proc_pidinfo`); on Windows, and elsewhere, "Bookmark this folder" says it is not
 available and "Add folder..." is the way in.
+
+## SSH projects and bookmarks
+
+Both panels use `src/dynamic_panes/ssh_dialog.rs` and the validated target in
+`ssh.rs`. A destination is a host or alias with an optional `user@` prefix.
+The absolute POSIX folder stays a string throughout. Open and Start console
+use OpenSSH to connect to the saved target. New console and Split in an SSH
+pane open fresh remote sessions. New terminal stays local.
+
+Resolve the client from absolute PATH directories (`ssh.exe` on Windows).
+The user's SSH configuration is trusted, including any helpers it runs.
+The client requires an already trusted host and
+noninteractive public-key authentication. It requests a PTY without forwarding
+the agent, X11 or ports. One remote command checks a literal `cd -P` before
+launching anything, including a fallback shell.
+
+`registration/ssh_prefs.rs` decodes up to 64 distinct SSH rows per list in
+`ssh_folders`. An SSH project takes display precedence over a bookmark for the
+same destination and folder. Each `ssh` layout leaf has its own kind, destination,
+folder, program and random pane session name. A bad row is skipped. A damaged
+SSH leaf or repeated pane session name invalidates the layout. The first SSH
+row or pane raises the file version to 9 permanently. Older clients refuse it.
+Use a separate pre-SSH copy for rollback. The same lock, atomic write, layout
+revision and 256 KiB file limit apply.
+
+SSH panes skip local plant, cwd and harness probes. A restored pane with resume
+enabled can request the remote harness's latest session only for a unique
+destination, folder and program across all panes. Only explicit tmux or GNU
+Screen selections can reattach a terminal. They use the saved pane name,
+rotated on a restored start with resume disabled. Screen lookup uses the
+C-locale socket listing and POSIX awk. An ambiguous lookup or failed attach
+falls back to a remote shell. Test with `test_ssh` and `test_ssh_command` on
+the private display using the fixture client and synthetic remote programs.
 
 ## Workspaces
 
@@ -335,12 +367,12 @@ folded menu were checked on X11 only; Wayland, macOS and Windows have not run it
 
 ## Coding harness detection and resume
 
-A pane remembers which coding harness ran in it and which session, so that
+A local pane remembers which coding harness ran in it and which session, so that
 Start console on the restored pane can resume that session
 (`src/dynamic_panes/harness_resume.rs`, with `sources.rs` and `sqlite.rs`
 beside it, and the platform probe in `src/process_probe.rs`).
 
-The probe takes the root process of each running pane (the shell, or the
+The probe takes the root process of each running local pane (the shell, or the
 harness a project console runs directly) and lists what runs under it. On Linux
 it walks `/proc/<pid>/task/*/children` from the roots when the kernel offers
 that file (`CONFIG_PROC_CHILDREN`) and otherwise reads every
